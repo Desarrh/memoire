@@ -15,4 +15,4 @@ A long-memory clipboard and screenshot tool for Windows, written in Rust. It is 
 
 `Memoire.exe --stats-semaine --json [--semaine YYYY-MM-DD]` prints weekly counts (no content), for example `{"v":1,"debut":"2026-11-23","copies":12,"captures":3,"par_jour":[…]}`.
 
-Build: `cargo build --release`. MIT license.
+Build: `cargo build --release`. GPL-3.0-or-later license.

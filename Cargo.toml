@@ -3,7 +3,7 @@ name = "memoire"
 version = "0.2.1"
 edition = "2024"
 description = "Long-memory clipboard and screenshot tool for Windows, with local OCR"
-license = "MIT"
+license = "GPL-3.0-or-later"
 
 [[bin]]
 name = "memoire"
