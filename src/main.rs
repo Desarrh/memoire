@@ -454,7 +454,7 @@ pub fn cli_search(dir: &std::path::Path, q: &str, max: usize) -> String {
     let res: Vec<serde_json::Value> = picked
         .iter()
         .map(|e| {
-            let line = e.text.split_whitespace().collect::<Vec<_>>().join(" ");
+            let line = app::one_line(&e.text);
             let apercu = match e.kind {
                 store::Kind::Image if line.is_empty() => format!("Image {} × {}", e.w, e.h),
                 store::Kind::Image => format!("Image : {line}"),

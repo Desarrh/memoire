@@ -120,6 +120,8 @@ pub struct App {
     filter: usize,
     revealed: HashSet<u64>,
     toasts: socle::ui::Toasts,
+    /// pour créer les textures, même avant la première image (démarrage caché)
+    ctx: egui::Context,
     palette: socle::ui::Palette,
     help: bool,
     preview: Option<(u64, egui::TextureHandle)>,
@@ -181,6 +183,7 @@ impl App {
             filter: 0,
             revealed: HashSet::new(),
             toasts,
+            ctx: ctx.clone(),
             palette: socle::ui::Palette::default(),
             help: false,
             preview: None,
@@ -303,29 +306,24 @@ impl App {
             }
             Job::Thumb(id, rgba, w, h) => {
                 let img = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
-                let t = CTX.with(|c| c.borrow().as_ref().map(|ctx| ctx.load_texture("miniature", img, egui::TextureOptions::LINEAR)));
-                self.thumbs.insert(id, t);
+                self.thumbs.insert(id, Some(self.ctx.load_texture("miniature", img, egui::TextureOptions::LINEAR)));
             }
             Job::Preview(id, rgba, w, h) => {
                 if id == self.preview_wanted {
                     let img = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
-                    self.preview = Some((id, self.palette_ctx_tex(img)));
+                    self.preview = Some((id, self.ctx.load_texture("apercu", img, egui::TextureOptions::LINEAR)));
                 }
             }
             Job::Shot(Some(shot)) => self.open_editor(shot),
-            Job::Shot(None) => self.out.hide = true,
+            // annulée : la fenêtre est déjà cachée (un `hide` en attente refermerait la prochaine ouverture)
+            Job::Shot(None) => {}
             Job::Info(m, err) => self.toast(m, err),
         }
     }
 
-    fn palette_ctx_tex(&self, img: egui::ColorImage) -> egui::TextureHandle {
-        CTX.with(|c| c.borrow().as_ref().map(|ctx| ctx.load_texture("apercu", img, egui::TextureOptions::LINEAR))).expect("contexte egui")
-    }
-
     fn open_editor(&mut self, shot: Shot) {
         let img = egui::ColorImage::from_rgba_unmultiplied([shot.w as usize, shot.h as usize], &shot.rgba);
-        let tex = CTX.with(|c| c.borrow().as_ref().map(|ctx| ctx.load_texture("capture", img, egui::TextureOptions::LINEAR)));
-        let Some(tex) = tex else { return };
+        let tex = self.ctx.load_texture("capture", img, egui::TextureOptions::LINEAR);
         // fenêtre à la taille de l'image (bornée par la boucle principale à l'écran)
         self.out.resize = Some(vec2(shot.w as f32, shot.h as f32));
         self.editor = Some(Editor { base: shot.rgba, w: shot.w, h: shot.h, marks: Vec::new(), tool: Tool::Arrow, drag: None, tex });
@@ -361,6 +359,7 @@ impl App {
         if key == self.results_key {
             return;
         }
+        let was = self.results.get(self.sel).copied();
         let keep = |e: &Entry| match self.filter {
             1 => e.kind == Kind::Text,
             2 => e.kind == Kind::Text && !e.secret && is_link(&e.text),
@@ -372,12 +371,18 @@ impl App {
         self.results = if self.query.trim().is_empty() {
             st.entries.iter().filter(|e| keep(e)).map(|e| e.id).collect()
         } else {
-            self.index.search(&self.query, 500).into_iter().filter_map(|h| self.index_ids.get(h.index).copied()).filter(|id| st.get(*id).is_some_and(keep)).collect()
+            // le filtre passe avant la coupe : sinon 500 textes peuvent cacher toutes les images trouvées
+            let max = if self.filter == 0 { 500 } else { self.index_ids.len() };
+            self.index.search(&self.query, max).into_iter().filter_map(|h| self.index_ids.get(h.index).copied()).filter(|id| st.get(*id).is_some_and(keep)).take(500).collect()
         };
         if self.results_key.0 != self.query || self.results_key.1 != self.filter {
             self.sel = 0;
             self.multi.clear();
             self.scroll_to_sel = true;
+        } else if let Some(i) = was.and_then(|id| self.results.iter().position(|x| *x == id)) {
+            // sinon Entrée ou Suppr viseraient l'entrée voisine
+            self.scroll_to_sel |= i != self.sel;
+            self.sel = i;
         }
         self.sel = self.sel.min(self.results.len().saturating_sub(1));
         self.results_key = key;
@@ -594,7 +599,7 @@ impl App {
             "theme" => {
                 self.s.sombre = Some(!self.pal.dark);
                 self.pal = theme::palette(!self.pal.dark);
-                CTX.with(|c| c.borrow().as_ref().map(|ctx| theme::apply(ctx, &self.pal)));
+                theme::apply(&self.ctx, &self.pal);
                 self.saver.touch();
             }
             "reglages" => {
@@ -622,7 +627,6 @@ impl App {
 
     pub fn frame(&mut self, ui: &mut egui::Ui) {
         let ctx = &ui.ctx().clone();
-        CTX.with(|c| *c.borrow_mut() = Some(ctx.clone()));
         if let Some(d) = self.saver.tick("Memoire", &self.s) {
             ctx.request_repaint_after(d);
         }
@@ -684,13 +688,15 @@ impl App {
 
     fn keys(&mut self, ctx: &egui::Context) {
         let n = self.results.len();
+        // Suppr appartient au champ de recherche tant qu'il contient du texte
+        let can_del = self.query.is_empty();
         let (down, up, enter, esc, del, pgd, pgu) = ctx.input_mut(|i| {
             (
                 i.consume_key(Modifiers::NONE, Key::ArrowDown),
                 i.consume_key(Modifiers::NONE, Key::ArrowUp),
                 i.consume_key(Modifiers::NONE, Key::Enter),
                 i.consume_key(Modifiers::NONE, Key::Escape),
-                i.consume_key(Modifiers::NONE, Key::Delete),
+                can_del && i.consume_key(Modifiers::NONE, Key::Delete),
                 i.consume_key(Modifiers::NONE, Key::PageDown),
                 i.consume_key(Modifiers::NONE, Key::PageUp),
             )
@@ -735,7 +741,7 @@ impl App {
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::T)) {
             self.run_command("premier_plan");
         }
-        if del && self.query.is_empty() {
+        if del {
             self.run_command("supprimer");
         }
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::P)) {
@@ -837,8 +843,8 @@ impl App {
                 let title = match e.kind {
                     _ if e.secret && !self.revealed.contains(&e.id) => "••••••••••••  (secret masqué)".to_string(),
                     Kind::Image if e.text.trim().is_empty() => format!("Image {} × {}", e.w, e.h),
-                    Kind::Image => format!("Image : {}", e.text.split_whitespace().collect::<Vec<_>>().join(" ")),
-                    _ => e.text.split_whitespace().collect::<Vec<_>>().join(" "),
+                    Kind::Image => format!("Image : {}", one_line(&e.text)),
+                    _ => one_line(&e.text),
                 };
                 let tw = rect.width() - 64.0;
                 let font = FontId::proportional(taille::TEXTE);
@@ -982,7 +988,8 @@ impl App {
         let ctx = &root.ctx().clone();
         let pal = self.pal.clone();
         let (mut copy, mut save, mut close, mut undo) = ctx.input_mut(|i| {
-            (i.consume_key(Modifiers::NONE, Key::Enter) || i.consume_key(Modifiers::COMMAND, Key::C), i.consume_key(Modifiers::COMMAND, Key::S), i.consume_key(Modifiers::NONE, Key::Escape), i.consume_key(Modifiers::COMMAND, Key::Z))
+            // egui-winit transforme Ctrl+C en Event::Copy : la touche C n'arrive jamais
+            (i.consume_key(Modifiers::NONE, Key::Enter) || i.events.contains(&egui::Event::Copy), i.consume_key(Modifiers::COMMAND, Key::S), i.consume_key(Modifiers::NONE, Key::Escape), i.consume_key(Modifiers::COMMAND, Key::Z))
         });
         let Some(ed) = self.editor.as_mut() else { return };
         ctx.input(|i| {
@@ -1100,8 +1107,9 @@ impl App {
     }
 }
 
-thread_local! {
-    static CTX: std::cell::RefCell<Option<egui::Context>> = const { std::cell::RefCell::new(None) };
+/// Début d'un texte sur une ligne (une ligne de liste n'en montre jamais plus).
+pub fn one_line(t: &str) -> String {
+    t.split_whitespace().take(60).collect::<Vec<_>>().join(" ").chars().take(300).collect()
 }
 
 fn human(b: u64) -> String {
@@ -1187,7 +1195,7 @@ mod tests {
         }
         for _ in 0..3 {
             let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(980.0, 620.0))), ..Default::default() };
-            let _ = ctx.run_ui(raw, |ui| a.frame(ui));
+            ctx.run_ui(raw, |ui| a.frame(ui)).textures_delta.clear(); // pas de rendu ici
         }
         assert_eq!(a.rows.len(), 3, "trois lignes visibles");
         assert!(a.rows.windows(2).all(|w| w[1].top() >= w[0].bottom() - 0.5 && (w[1].left() - w[0].left()).abs() < 0.5), "lignes empilées : {:?}", a.rows);
@@ -1198,6 +1206,35 @@ mod tests {
 #[cfg(test)]
 mod tests_v2 {
     use super::*;
+
+    fn app(name: &str) -> (egui::Context, App) {
+        let ctx = egui::Context::default();
+        let a = App::new(&ctx, Settings { ocr: false, ..Default::default() }, store::tests::tmp(name), Arc::new(|_| {}));
+        (ctx, a)
+    }
+
+    /// Démarrage caché avec Windows : une capture arrivait avant toute image dessinée, et était perdue.
+    #[test]
+    fn capture_avant_la_premiere_image() {
+        let (_ctx, mut a) = app("shot");
+        a.on_job(Job::Shot(None));
+        assert!(!a.out.hide, "une capture annulée ne doit pas refermer la prochaine ouverture");
+        a.on_job(Job::Shot(Some(Shot { rgba: vec![255; 16], w: 2, h: 2 })));
+        assert!(a.editing());
+    }
+
+    #[test]
+    fn la_selection_suit_son_entree() {
+        let (_ctx, mut a) = app("sel");
+        let add = |a: &mut App, s: &str| a.store.as_mut().unwrap().add(Entry { text: s.into(), hash: store::hash(s.as_bytes()), t: now(), ..Default::default() }).0;
+        let un = add(&mut a, "un");
+        add(&mut a, "deux");
+        a.refresh();
+        a.sel = 1;
+        add(&mut a, "trois");
+        a.refresh();
+        assert_eq!(a.selected().unwrap().id, un);
+    }
 
     #[test]
     fn liens_reconnus() {
