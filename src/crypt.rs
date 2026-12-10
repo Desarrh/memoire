@@ -4,6 +4,7 @@
 
 use chacha20poly1305::aead::{Aead, AeadCore, KeyInit, OsRng};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
+use socle::tr;
 use std::path::Path;
 
 pub struct Crypt(ChaCha20Poly1305);
@@ -17,13 +18,13 @@ impl Crypt {
             Ok(b) => dpapi(&b, false)?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 let k = ChaCha20Poly1305::generate_key(&mut OsRng).to_vec();
-                socle::paths::write_atomic(path, &dpapi(&k, true)?).map_err(|e| format!("clé non enregistrée : {e}"))?;
+                socle::paths::write_atomic(path, &dpapi(&k, true)?).map_err(|e| tr!("clé non enregistrée : {e}", e = e))?;
                 k
             }
-            Err(e) => return Err(format!("clé illisible : {e}")),
+            Err(e) => return Err(tr!("clé illisible : {e}", e = e)),
         };
         if key.len() != 32 {
-            return Err("clé abîmée".into());
+            return Err(tr!("clé abîmée").into());
         }
         Ok(Crypt(ChaCha20Poly1305::new(Key::from_slice(&key))))
     }
@@ -39,9 +40,9 @@ impl Crypt {
 
     pub fn open_box(&self, data: &[u8]) -> Result<Vec<u8>, String> {
         if data.len() < NONCE + 16 {
-            return Err("bloc trop court".into());
+            return Err(tr!("bloc trop court").into());
         }
-        self.0.decrypt(Nonce::from_slice(&data[..NONCE]), &data[NONCE..]).map_err(|_| "bloc illisible".into())
+        self.0.decrypt(Nonce::from_slice(&data[..NONCE]), &data[NONCE..]).map_err(|_| tr!("bloc illisible").into())
     }
 }
 
@@ -60,7 +61,7 @@ fn dpapi(data: &[u8], protect: bool) -> Result<Vec<u8>, String> {
         }
     };
     if ok == 0 {
-        return Err("DPAPI a refusé la clé (autre compte Windows ?)".into());
+        return Err(tr!("DPAPI a refusé la clé (autre compte Windows ?)").into());
     }
     // SAFETY : DPAPI a alloué cbData octets
     let v = unsafe { std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec() };

@@ -9,6 +9,7 @@ use egui::{Color32, FontId, Key, Modifiers, Rect, Sense, Stroke, Vec2, pos2, vec
 use serde::{Deserialize, Serialize};
 use socle::icons::{self, Icon, Look};
 use socle::theme::{self, Palette, taille};
+use socle::tr;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -33,6 +34,8 @@ pub struct Settings {
     pub dossier_captures: Option<String>,
     /// ancien comportement : la fenêtre se ferme après une copie
     pub fermer_apres_copie: bool,
+    /// « fr », « en », ou vide = langue de Windows
+    pub langue: String,
 }
 
 impl Default for Settings {
@@ -52,6 +55,7 @@ impl Default for Settings {
             sombre: None,
             dossier_captures: None,
             fermer_apres_copie: false,
+            langue: String::new(),
         }
     }
 }
@@ -92,7 +96,18 @@ struct Editor {
 }
 
 const PRIVATE: [&str; 8] = ["inprivate", "navigation privée", "private browsing", "incognito", "(private)", "fenêtre privée", "mode privé", "private window"];
-const FILTERS: [&str; 6] = ["Tout", "Texte", "Liens", "Images", "Fichiers", "Épinglés"];
+fn filters() -> [&'static str; 6] {
+    [tr!("Tout"), tr!("Texte"), tr!("Liens"), tr!("Images"), tr!("Fichiers"), tr!("Épinglés")]
+}
+
+/// Origine affichée : « Capture » est enregistré tel quel dans l'historique, le reste est un nom d'exe.
+fn src_label(src: &str) -> &str {
+    match src {
+        "" => "?",
+        "Capture" => tr!("Capture"),
+        s => s,
+    }
+}
 
 /// Lien web ou adresse : un seul mot qui commence comme une URL.
 pub fn is_link(t: &str) -> bool {
@@ -157,7 +172,7 @@ impl App {
                 Some(st)
             }
             Err(e) => {
-                toasts.error(format!("Historique illisible : {e}"));
+                toasts.error(tr!("Historique illisible : {e}", e = e));
                 None
             }
         };
@@ -337,7 +352,7 @@ impl App {
             _ if e.secret => format!("secret {}", e.src),
             Kind::Text => format!("{} {}", cut(&e.text), e.src),
             Kind::Image => format!("image {} {}", cut(&e.text), e.src),
-            Kind::Files => format!("fichier {} {}", cut(&e.text), e.src),
+            Kind::Files => format!("fichier file {} {}", cut(&e.text), e.src),
         }
     }
 
@@ -430,7 +445,7 @@ impl App {
         if self.s.fermer_apres_copie && !self.on_top {
             self.out.hide = true;
         } else {
-            self.toast("Copié", false);
+            self.toast(tr!("Copié"), false);
         }
     }
 
@@ -443,11 +458,11 @@ impl App {
     fn export_png(&self, e: &Entry) -> Result<PathBuf, String> {
         let dir = self.dir.join("glisser").join(e.id.to_string());
         let when = chrono::DateTime::from_timestamp(e.created, 0).map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d %H.%M.%S").to_string()).unwrap_or_default();
-        let p = dir.join(format!("{} {when}.png", if e.src == "Capture" { "Capture" } else { "Image" }));
+        let p = dir.join(format!("{} {when}.png", if e.src == "Capture" { tr!("Capture") } else { tr!("Image") }));
         if p.exists() {
             return Ok(p);
         }
-        let (rgba, w, h) = self.store.as_ref().ok_or("historique fermé")?.load_image(e.id)?;
+        let (rgba, w, h) = self.store.as_ref().ok_or(tr!("historique fermé"))?.load_image(e.id)?;
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         image::save_buffer(&p, &rgba, w, h, image::ColorType::Rgba8).map_err(|e| e.to_string())?;
         Ok(p)
@@ -455,7 +470,7 @@ impl App {
 
     /// Texte fusionné et fichiers (images exportées en PNG) des entrées données.
     fn gather(&self, ids: &[u64]) -> Result<(Option<String>, Vec<PathBuf>), String> {
-        let Some(st) = self.store.as_ref() else { return Err("historique fermé".into()) };
+        let Some(st) = self.store.as_ref() else { return Err(tr!("historique fermé").into()) };
         let (mut texts, mut files) = (Vec::new(), Vec::new());
         for id in ids {
             let Some(e) = st.get(*id) else { continue };
@@ -516,24 +531,25 @@ impl App {
         let e = self.selected();
         let text = e.is_some_and(|e| e.kind == Kind::Text);
         let mut v = vec![
-            Command::new("copier", "Copier l'entrée").group("Entrée").keys("Entrée").icon(Icon::Copy).enabled(e.is_some()),
-            Command::new("epingler", "Épingler / désépingler").group("Entrée").keys("Ctrl+P").icon(Icon::Pin).enabled(e.is_some()),
-            Command::new("supprimer", "Supprimer l'entrée").group("Entrée").keys("Suppr").icon(Icon::Trash).enabled(e.is_some()),
-            Command::new("reveler", "Révéler le secret").group("Entrée").keys("Ctrl+R").icon(Icon::Eye).enabled(e.is_some_and(|e| e.secret)),
-            Command::new("ocr", "Copier le texte de l'image").group("Entrée").keys("Ctrl+Maj+C").icon(Icon::TextFile).enabled(e.is_some_and(|e| e.kind == Kind::Image && !e.text.trim().is_empty())),
-            Command::new("explorer", "Afficher dans l'explorateur").group("Entrée").keys("Ctrl+E").icon(Icon::Folder).enabled(e.is_some_and(|e| Self::file_of(e).is_some())),
-            Command::new("premier_plan", if self.on_top { "Ne plus garder au premier plan" } else { "Garder la fenêtre au premier plan" }).group("Fenêtre").keys("Ctrl+T").icon(Icon::Pin),
-            Command::new("fermer_copie", if self.s.fermer_apres_copie { "Garder la fenêtre ouverte après une copie" } else { "Fermer la fenêtre après une copie" }).group("Mémoire").icon(Icon::Settings),
-            Command::new("capture", "Nouvelle capture").group("Capture").keys(self.s.raccourci_capture.clone()).icon(Icon::Camera),
-            Command::new("pause", if self.paused { "Reprendre l'enregistrement" } else { "Mettre l'enregistrement en pause" }).group("Mémoire").icon(Icon::Pause),
-            Command::new("theme", "Basculer clair / sombre").group("Mémoire").icon(if self.pal.dark { Icon::Sun } else { Icon::Moon }),
-            Command::new("reglages", "Ouvrir le fichier de réglages").group("Mémoire").icon(Icon::Settings),
-            Command::new("demarrage", if self.s.demarrage_windows { "Ne plus démarrer avec Windows" } else { "Démarrer avec Windows" }).group("Mémoire").icon(Icon::Power),
-            Command::new("quitter", "Quitter Mémoire").group("Mémoire").icon(Icon::Close),
+            Command::new("copier", tr!("Copier l'entrée")).group(tr!("Entrée")).keys("Entrée").icon(Icon::Copy).enabled(e.is_some()),
+            Command::new("epingler", tr!("Épingler / désépingler")).group(tr!("Entrée")).keys("Ctrl+P").icon(Icon::Pin).enabled(e.is_some()),
+            Command::new("supprimer", tr!("Supprimer l'entrée")).group(tr!("Entrée")).keys("Suppr").icon(Icon::Trash).enabled(e.is_some()),
+            Command::new("reveler", tr!("Révéler le secret")).group(tr!("Entrée")).keys("Ctrl+R").icon(Icon::Eye).enabled(e.is_some_and(|e| e.secret)),
+            Command::new("ocr", tr!("Copier le texte de l'image")).group(tr!("Entrée")).keys("Ctrl+Maj+C").icon(Icon::TextFile).enabled(e.is_some_and(|e| e.kind == Kind::Image && !e.text.trim().is_empty())),
+            Command::new("explorer", tr!("Afficher dans l'explorateur")).group(tr!("Entrée")).keys("Ctrl+E").icon(Icon::Folder).enabled(e.is_some_and(|e| Self::file_of(e).is_some())),
+            Command::new("premier_plan", if self.on_top { tr!("Ne plus garder au premier plan") } else { tr!("Garder la fenêtre au premier plan") }).group(tr!("Fenêtre")).keys("Ctrl+T").icon(Icon::Pin),
+            Command::new("fermer_copie", if self.s.fermer_apres_copie { tr!("Garder la fenêtre ouverte après une copie") } else { tr!("Fermer la fenêtre après une copie") }).group(tr!("Mémoire")).icon(Icon::Settings),
+            Command::new("capture", tr!("Nouvelle capture")).group(tr!("Capture")).keys(self.s.raccourci_capture.clone()).icon(Icon::Camera),
+            Command::new("pause", if self.paused { tr!("Reprendre l'enregistrement") } else { tr!("Mettre l'enregistrement en pause") }).group(tr!("Mémoire")).icon(Icon::Pause),
+            Command::new("theme", tr!("Basculer clair / sombre")).group(tr!("Mémoire")).icon(if self.pal.dark { Icon::Sun } else { Icon::Moon }),
+            Command::new("reglages", tr!("Ouvrir le fichier de réglages")).group(tr!("Mémoire")).icon(Icon::Settings),
+            Command::new("demarrage", if self.s.demarrage_windows { tr!("Ne plus démarrer avec Windows") } else { tr!("Démarrer avec Windows") }).group(tr!("Mémoire")).icon(Icon::Power),
+            Command::new("quitter", tr!("Quitter Mémoire")).group(tr!("Mémoire")).icon(Icon::Close),
         ];
         for t in transform::Transform::ALL {
-            v.push(Command::new(format!("tf:{t:?}"), format!("Copier en : {}", t.label())).group("Coller transformé").icon(Icon::Convert).enabled(text));
+            v.push(Command::new(format!("tf:{t:?}"), tr!("Copier en : {t}", t = t.label())).group(tr!("Coller transformé")).icon(Icon::Convert).enabled(text));
         }
+        v.extend(socle::i18n::commands());
         v
     }
 
@@ -564,12 +580,12 @@ impl App {
             "premier_plan" => {
                 self.on_top = !self.on_top;
                 self.out.topmost = Some(self.on_top);
-                self.toast(if self.on_top { "Au premier plan : la fenêtre reste ouverte" } else { "Premier plan désactivé" }, false);
+                self.toast(if self.on_top { tr!("Au premier plan : la fenêtre reste ouverte") } else { tr!("Premier plan désactivé") }, false);
             }
             "fermer_copie" => {
                 self.s.fermer_apres_copie = !self.s.fermer_apres_copie;
                 self.saver.touch();
-                self.toast(if self.s.fermer_apres_copie { "La fenêtre se fermera après une copie" } else { "La fenêtre reste ouverte après une copie" }, false);
+                self.toast(if self.s.fermer_apres_copie { tr!("La fenêtre se fermera après une copie") } else { tr!("La fenêtre reste ouverte après une copie") }, false);
             }
             "epingler" => {
                 if let (Some(i), Some(st)) = (sel, self.store.as_mut()) {
@@ -595,7 +611,7 @@ impl App {
             "capture" => self.out.capture = true,
             "pause" => {
                 self.paused = !self.paused;
-                self.toast(if self.paused { "Enregistrement en pause" } else { "Enregistrement repris" }, false);
+                self.toast(if self.paused { tr!("Enregistrement en pause") } else { tr!("Enregistrement repris") }, false);
             }
             "theme" => {
                 self.s.sombre = Some(!self.pal.dark);
@@ -620,7 +636,13 @@ impl App {
                     self.copy_entry(i, Some(tf));
                 }
             }
-            _ => {}
+            other => {
+                if let Some(code) = socle::i18n::run_command(other) {
+                    self.s.langue = code.into();
+                    self.saver.touch();
+                    crate::watch::post(crate::watch::WM_LANG, 0);
+                }
+            }
         }
     }
 
@@ -661,13 +683,13 @@ impl App {
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(pal.bg).inner_margin(10)).show(root, |ui| {
             ui.horizontal(|ui| {
                 let w = (ui.available_width() - 400.0).max(200.0);
-                let r = socle::ui::search_field(ui, &pal, egui::Id::unique("recherche"), &mut self.query, "Chercher dans l'historique (texte et images)…", w);
+                let r = socle::ui::search_field(ui, &pal, egui::Id::unique("recherche"), &mut self.query, tr!("Chercher dans l'historique (texte et images)…"), w);
                 if self.focus_search && !modal {
                     r.request_focus();
                     self.focus_search = false;
                 }
                 ui.add_space(8.0);
-                socle::ui::segmented(ui, &pal, &mut self.filter, &FILTERS.map(|f| (None, f)));
+                socle::ui::segmented(ui, &pal, &mut self.filter, &filters().map(|f| (None, f)));
             });
             ui.add_space(8.0);
             let avail = ui.available_size();
@@ -679,8 +701,14 @@ impl App {
             });
             ui.horizontal(|ui| {
                 let n = self.store.as_ref().map_or(0, |s| s.entries.len());
-                let sel = if self.multi.len() > 1 { format!("  ·  {} sélectionnées", self.multi.len()) } else { String::new() };
-                let msg = format!("{} entrées{sel}{}  ·  Entrée copier  ·  glisser vers une app  ·  Ctrl+K commandes  ·  F1 aide", n, if self.paused { "  ·  EN PAUSE" } else { "" });
+                let mut msg = tr!("{n} entrée|{n} entrées", n = n);
+                if self.multi.len() > 1 {
+                    msg = msg + "  ·  " + &tr!("{n} sélectionnée|{n} sélectionnées", n = self.multi.len());
+                }
+                if self.paused {
+                    msg = msg + "  ·  " + tr!("EN PAUSE");
+                }
+                msg = msg + "  ·  " + tr!("Entrée copier  ·  glisser vers une app  ·  Ctrl+K commandes  ·  F1 aide");
                 ui.label(egui::RichText::new(msg).size(taille::ETAT).color(pal.muted));
                 self.toasts.ui(ui, &pal);
             });
@@ -842,16 +870,16 @@ impl App {
                 }
                 self.rows.push(rect);
                 let title = match e.kind {
-                    _ if e.secret && !self.revealed.contains(&e.id) => "••••••••••••  (secret masqué)".to_string(),
-                    Kind::Image if e.text.trim().is_empty() => format!("Image {} × {}", e.w, e.h),
-                    Kind::Image => format!("Image : {}", one_line(&e.text)),
+                    _ if e.secret && !self.revealed.contains(&e.id) => format!("••••••••••••  {}", tr!("(secret masqué)")),
+                    Kind::Image if e.text.trim().is_empty() => tr!("Image {w} × {h}", w = e.w, h = e.h),
+                    Kind::Image => tr!("Image : {t}", t = one_line(&e.text)),
                     _ => one_line(&e.text),
                 };
                 let tw = rect.width() - 64.0;
                 let font = FontId::proportional(taille::TEXTE);
                 let g = if self.query.is_empty() || e.secret { socle::ui::trunc(ui, &title, font, pal.text, tw) } else { socle::ui::highlighted(ui, &title, &self.query, font, pal.text, pal.accent, tw) };
                 ui.painter().galley(pos2(rect.left() + 36.0, rect.top() + 6.0), g, pal.text);
-                let meta = format!("{}  ·  {}", socle::ui::ago((now() - e.t) as f32), if e.src.is_empty() { "?" } else { &e.src });
+                let meta = format!("{}  ·  {}", socle::ui::ago((now() - e.t) as f32), src_label(&e.src));
                 socle::ui::paint_text_left(ui, Rect::from_min_max(pos2(rect.left(), rect.top() + 26.0), rect.max), rect.left() + 36.0, &meta, FontId::proportional(taille::META), pal.muted, tw);
                 if e.pinned {
                     icons::paint(ui.painter(), Rect::from_center_size(pos2(rect.right() - 16.0, rect.center().y), vec2(16.0, 16.0)), Icon::Pin, pal.accent);
@@ -895,7 +923,7 @@ impl App {
             self.run_command("copier");
         }
         if self.results.is_empty() {
-            ui.label(egui::RichText::new(if self.query.is_empty() { "Rien encore : copiez quelque chose." } else { "Aucun résultat." }).color(pal.muted));
+            ui.label(egui::RichText::new(if self.query.is_empty() { tr!("Rien encore : copiez quelque chose.") } else { tr!("Aucun résultat.") }).color(pal.muted));
         }
     }
 
@@ -907,26 +935,26 @@ impl App {
         let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink(12.0)).layout(egui::Layout::top_down(egui::Align::Min)));
         ui.horizontal(|ui| {
             let look = Look::tool(&pal);
-            if icons::button(ui, Icon::Copy, 32.0, look, if self.multi.len() > 1 { "Copier la sélection (Entrée)" } else { "Copier (Entrée)" }).clicked() {
+            if icons::button(ui, Icon::Copy, 32.0, look, if self.multi.len() > 1 { tr!("Copier la sélection (Entrée)") } else { tr!("Copier (Entrée)") }).clicked() {
                 self.run_command("copier");
             }
-            if icons::button(ui, Icon::Pin, 32.0, if e.pinned { Look::active(&pal) } else { look }, "Épingler (Ctrl+P)").clicked() {
+            if icons::button(ui, Icon::Pin, 32.0, if e.pinned { Look::active(&pal) } else { look }, tr!("Épingler (Ctrl+P)")).clicked() {
                 self.run_command("epingler");
             }
-            if e.secret && icons::button(ui, Icon::Eye, 32.0, look, "Révéler (Ctrl+R)").clicked() {
+            if e.secret && icons::button(ui, Icon::Eye, 32.0, look, tr!("Révéler (Ctrl+R)")).clicked() {
                 self.run_command("reveler");
             }
-            if e.kind == Kind::Image && !e.text.trim().is_empty() && icons::button(ui, Icon::TextFile, 32.0, look, "Copier le texte de l'image (Ctrl+Maj+C)").clicked() {
+            if e.kind == Kind::Image && !e.text.trim().is_empty() && icons::button(ui, Icon::TextFile, 32.0, look, tr!("Copier le texte de l'image (Ctrl+Maj+C)")).clicked() {
                 self.run_command("ocr");
             }
-            if Self::file_of(&e).is_some() && icons::button(ui, Icon::Folder, 32.0, look, "Afficher dans l'explorateur (Ctrl+E)").clicked() {
+            if Self::file_of(&e).is_some() && icons::button(ui, Icon::Folder, 32.0, look, tr!("Afficher dans l'explorateur (Ctrl+E)")).clicked() {
                 self.run_command("explorer");
             }
-            if icons::button(ui, Icon::Pin, 32.0, if self.on_top { Look::active(&pal) } else { look }, "Garder au premier plan (Ctrl+T)").clicked() {
+            if icons::button(ui, Icon::Pin, 32.0, if self.on_top { Look::active(&pal) } else { look }, tr!("Garder au premier plan (Ctrl+T)")).clicked() {
                 self.run_command("premier_plan");
             }
             if e.kind == Kind::Text && !e.secret {
-                ui.menu_button("Copier en…", |ui| {
+                ui.menu_button(tr!("Copier en…"), |ui| {
                     for t in transform::Transform::ALL {
                         if ui.button(t.label()).clicked() {
                             self.copy_entry(e.id, Some(t));
@@ -935,12 +963,12 @@ impl App {
                     }
                 });
             }
-            if icons::button(ui, Icon::Trash, 32.0, look, "Supprimer (Suppr)").clicked() {
+            if icons::button(ui, Icon::Trash, 32.0, look, tr!("Supprimer (Suppr)")).clicked() {
                 self.run_command("supprimer");
             }
         });
-        let when = chrono::DateTime::from_timestamp(e.created, 0).map(|d| d.with_timezone(&chrono::Local).format("%d/%m/%Y %H:%M").to_string()).unwrap_or_default();
-        ui.label(egui::RichText::new(format!("{when}  ·  {}  ·  {}", if e.src.is_empty() { "?" } else { &e.src }, human(e.size))).size(taille::META).color(pal.muted));
+        let when = chrono::DateTime::from_timestamp(e.created, 0).map(|d| d.with_timezone(&chrono::Local).format(tr!("%d/%m/%Y %H:%M")).to_string()).unwrap_or_default();
+        ui.label(egui::RichText::new(format!("{when}  ·  {}  ·  {}", src_label(&e.src), human(e.size))).size(taille::META).color(pal.muted));
         ui.add_space(6.0);
         match e.kind {
             Kind::Image => {
@@ -965,16 +993,16 @@ impl App {
                     ui.allocate_space(vec2(avail.x, avail.y.min(200.0)));
                 }
                 if !e.text.is_empty() {
-                    ui.label(egui::RichText::new("TEXTE RECONNU").size(taille::ENTETE).color(pal.muted));
+                    ui.label(egui::RichText::new(tr!("TEXTE RECONNU")).size(taille::ENTETE).color(pal.muted));
                     egui::ScrollArea::vertical().id_salt("ocr").max_height(90.0).show(&mut ui, |ui| {
                         ui.add(egui::Label::new(egui::RichText::new(&e.text).monospace()).selectable(true));
                     });
                 } else if !e.ocr_done && self.s.ocr {
-                    ui.label(egui::RichText::new("Lecture du texte en cours…").color(pal.muted));
+                    ui.label(egui::RichText::new(tr!("Lecture du texte en cours…")).color(pal.muted));
                 }
             }
             _ if e.secret && !self.revealed.contains(&e.id) => {
-                ui.label(egui::RichText::new("•••••••••••••••• — secret masqué. Ctrl+R ou l'œil pour l'afficher.").color(pal.muted));
+                ui.label(egui::RichText::new(tr!("•••••••••••••••• — secret masqué. Ctrl+R ou l'œil pour l'afficher.")).color(pal.muted));
             }
             _ => {
                 egui::ScrollArea::both().id_salt("texte").auto_shrink([false, false]).show(&mut ui, |ui| {
@@ -1007,18 +1035,18 @@ impl App {
         let mut changed = false;
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(pal.bg).inner_margin(8)).show(root, |ui| {
             ui.horizontal(|ui| {
-                for (t, ic, tip) in [(Tool::Arrow, Icon::ArrowRight, "Flèche (A)"), (Tool::Rect, Icon::Crop, "Cadre (R)"), (Tool::Blur, Icon::Filter, "Flou (B)")] {
+                for (t, ic, tip) in [(Tool::Arrow, Icon::ArrowRight, tr!("Flèche (A)")), (Tool::Rect, Icon::Crop, tr!("Cadre (R)")), (Tool::Blur, Icon::Filter, tr!("Flou (B)"))] {
                     let look = if ed.tool == t { Look::active(&pal) } else { Look::tool(&pal) };
                     if icons::button(ui, ic, 32.0, look, tip).clicked() {
                         ed.tool = t;
                     }
                 }
                 ui.add_space(8.0);
-                undo |= icons::button(ui, Icon::Undo, 32.0, Look::tool(&pal), "Annuler (Ctrl+Z)").clicked();
+                undo |= icons::button(ui, Icon::Undo, 32.0, Look::tool(&pal), tr!("Annuler (Ctrl+Z)")).clicked();
                 ui.add_space(8.0);
-                copy |= icons::button(ui, Icon::Copy, 32.0, Look::tool(&pal), "Copier (Entrée)").clicked();
-                save |= icons::button(ui, Icon::Save, 32.0, Look::tool(&pal), "Enregistrer en PNG et copier (Ctrl+S)").clicked();
-                close |= icons::button(ui, Icon::Close, 32.0, Look::tool(&pal), "Fermer sans garder (Échap)").clicked();
+                copy |= icons::button(ui, Icon::Copy, 32.0, Look::tool(&pal), tr!("Copier (Entrée)")).clicked();
+                save |= icons::button(ui, Icon::Save, 32.0, Look::tool(&pal), tr!("Enregistrer en PNG et copier (Ctrl+S)")).clicked();
+                close |= icons::button(ui, Icon::Close, 32.0, Look::tool(&pal), tr!("Fermer sans garder (Échap)")).clicked();
                 ui.label(egui::RichText::new(format!("{} × {}", ed.w, ed.h)).size(taille::META).color(pal.muted));
             });
             ui.add_space(6.0);
@@ -1083,15 +1111,15 @@ impl App {
         let mut saved = String::new();
         if save {
             let dir = self.s.dossier_captures.clone().map(PathBuf::from).unwrap_or_else(captures_dir);
-            let name = format!("Capture {}.png", chrono::Local::now().format("%Y-%m-%d %H.%M.%S"));
+            let name = format!("{} {}.png", tr!("Capture"), chrono::Local::now().format("%Y-%m-%d %H.%M.%S"));
             let p = dir.join(name);
             saved = p.to_string_lossy().into_owned();
             let (rgba2, wake) = (rgba.clone(), self.wake.clone());
             std::thread::spawn(move || {
                 let _ = std::fs::create_dir_all(&dir);
                 match image::save_buffer(&p, &rgba2, w, h, image::ColorType::Rgba8) {
-                    Ok(()) => wake(Job::Info(format!("Enregistrée : {}", p.display()), false)),
-                    Err(e) => wake(Job::Info(format!("Enregistrement impossible : {e}"), true)),
+                    Ok(()) => wake(Job::Info(tr!("Enregistrée : {p}", p = p.display()), false)),
+                    Err(e) => wake(Job::Info(tr!("Enregistrement impossible : {e}", e = e), true)),
                 }
             });
         }
@@ -1116,9 +1144,9 @@ pub fn one_line(t: &str) -> String {
 fn human(b: u64) -> String {
     match b {
         0 => String::new(),
-        b if b < 1024 => format!("{b} o"),
-        b if b < 1 << 20 => format!("{:.0} Ko", b as f64 / 1024.0),
-        b => format!("{:.1} Mo", b as f64 / 1048576.0),
+        b if b < 1024 => tr!("{v} o", v = b),
+        b if b < 1 << 20 => tr!("{v} Ko", v = format!("{:.0}", b as f64 / 1024.0)),
+        b => tr!("{v} Mo", v = format!("{:.1}", b as f64 / 1048576.0)),
     }
 }
 
@@ -1145,7 +1173,7 @@ fn spawn_worker(dir: &std::path::Path, wake: Wake, ocr: bool) -> std::sync::mpsc
                                 let _ = rd.thumb_from(id, &rgba, w, h);
                                 wake(Job::Saved(id, size))
                             }
-                            Err(e) => wake(Job::Info(format!("Image non gardée : {e}"), true)),
+                            Err(e) => wake(Job::Info(tr!("Image non gardée : {e}", e = e), true)),
                         }
                         Some((rgba, w, h))
                     }

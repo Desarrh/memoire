@@ -1,0 +1,135 @@
+# Anglais de Mémoire. « français = English », anglais américain, termes de Windows.
+@nom = English
+
+# --- Zone de notification et raccourcis ---
+Mémoire — presse-papiers et captures = Mémoire — clipboard history and screenshots
+Historique = History
+Capture = Screenshot
+Mettre en pause / reprendre = Pause / resume
+Quitter Mémoire = Quit Mémoire
+{a} est déjà pris par une autre app : historique sur {b} = Another app is using {a}, so history opens with {b}
+Raccourcis {a} et {b} indisponibles (réglages) = {a} and {b} are both taken. Pick another shortcut in the settings file.
+{a} est déjà pris : capture par l'icône de la zone de notification = {a} is taken. Take screenshots from the notification area icon.
+veille du presse-papiers impossible = Couldn't start watching the clipboard
+
+# --- Historique ---
+Tout = All
+Texte = Text
+Liens = Links
+Images = Images
+Fichiers = Files
+Épinglés = Pinned
+Chercher dans l'historique (texte et images)… = Search history, including text in images…
+{n} entrée|{n} entrées = {n} item|{n} items
+{n} sélectionnée|{n} sélectionnées = {n} selected|{n} selected
+EN PAUSE = PAUSED
+Entrée copier  ·  glisser vers une app  ·  Ctrl+K commandes  ·  F1 aide = Enter copy  ·  drag into any app  ·  Ctrl+K commands  ·  F1 help
+(secret masqué) = (hidden secret)
+•••••••••••••••• — secret masqué. Ctrl+R ou l'œil pour l'afficher. = •••••••••••••••• — Secret hidden. Press Ctrl+R or click the eye to show it.
+Image = Image
+Image {w} × {h} = Image {w} × {h}
+Image : {t} = Image: {t}
+Rien encore : copiez quelque chose. = Nothing here yet. Copy something!
+Aucun résultat. = No results.
+TEXTE RECONNU = TEXT IN IMAGE
+Lecture du texte en cours… = Reading text…
+%d/%m/%Y %H:%M = %b %-d, %Y, %-I:%M %p
+{v} o = {v} bytes
+{v} Ko = {v} KB
+{v} Mo = {v} MB
+
+# --- Boutons ---
+Copier (Entrée) = Copy (Enter)
+Copier la sélection (Entrée) = Copy selection (Enter)
+Épingler (Ctrl+P) = Pin (Ctrl+P)
+Révéler (Ctrl+R) = Show secret (Ctrl+R)
+Copier le texte de l'image (Ctrl+Maj+C) = Copy text from image (Ctrl+Shift+C)
+Afficher dans l'explorateur (Ctrl+E) = Show in File Explorer (Ctrl+E)
+Garder au premier plan (Ctrl+T) = Keep on top (Ctrl+T)
+Supprimer (Suppr) = Delete (Del)
+Copier en… = Copy as…
+
+# --- Palette de commandes ---
+Entrée = Enter
+Fenêtre = Window
+Mémoire = Mémoire
+Coller transformé = Paste as
+Copier l'entrée = Copy item
+Épingler / désépingler = Pin / unpin
+Supprimer l'entrée = Delete item
+Révéler le secret = Show secret
+Copier le texte de l'image = Copy text from image
+Afficher dans l'explorateur = Show in File Explorer
+Ne plus garder au premier plan = Stop keeping on top
+Garder la fenêtre au premier plan = Keep window on top
+Garder la fenêtre ouverte après une copie = Keep window open after copying
+Fermer la fenêtre après une copie = Close window after copying
+Nouvelle capture = New screenshot
+Reprendre l'enregistrement = Resume recording
+Mettre l'enregistrement en pause = Pause recording
+Basculer clair / sombre = Toggle light / dark theme
+Ouvrir le fichier de réglages = Open settings file
+Ne plus démarrer avec Windows = Don't start with Windows
+Démarrer avec Windows = Start with Windows
+Copier en : {t} = Copy as: {t}
+
+# --- Coller transformé ---
+JSON indenté = Formatted JSON
+JSON compact = Minified JSON
+MAJUSCULES = UPPERCASE
+minuscules = lowercase
+Initiales Majuscules = Title Case
+Chemin Windows → Unix = Windows path → Unix
+Chemin Unix → Windows = Unix path → Windows
+Nettoyer les espaces = Trim extra spaces
+Tout sur une ligne = Join into one line
+Ce n'est pas du JSON : il doit commencer par « { » ou « [ ». = This isn't JSON: it should start with "{" or "[".
+Du texte suit la fin du JSON. = There's extra text after the end of the JSON.
+Chaîne de caractères non terminée : il manque un guillemet fermant. = Unterminated string: a closing quote is missing.
+« {c} » inattendu : accolades ou crochets déséquilibrés. = Unexpected "{c}": braces or brackets don't match.
+JSON incomplet : il manque « {f} » avant la fin. = Incomplete JSON: missing "{f}" before the end.
+
+# --- Messages ---
+Copié = Copied
+Au premier plan : la fenêtre reste ouverte = Window stays on top and open
+Premier plan désactivé = Window no longer stays on top
+La fenêtre se fermera après une copie = The window will close after copying
+La fenêtre reste ouverte après une copie = The window will stay open after copying
+Enregistrement en pause = Recording paused
+Enregistrement repris = Recording resumed
+Glisser impossible : {e} = Couldn't drag: {e}
+
+# --- Capture ---
+Mémoire — capture = Mémoire — screenshot
+Flèche (A) = Arrow (A)
+Cadre (R) = Box (R)
+Flou (B) = Blur (B)
+Annuler (Ctrl+Z) = Undo (Ctrl+Z)
+Enregistrer en PNG et copier (Ctrl+S) = Save as PNG and copy (Ctrl+S)
+Fermer sans garder (Échap) = Discard (Esc)
+Enregistrée : {p} = Saved to {p}
+Enregistrement impossible : {e} = Couldn't save: {e}
+Capture impossible : {e} = Couldn't take a screenshot: {e}
+bureau virtuel vide = no screen found
+{f} a échoué = {f} failed
+
+# --- Erreurs ---
+Historique illisible : {e} = Couldn't open your history: {e}
+Image non gardée : {e} = Couldn't save the image: {e}
+historique fermé = history isn't open
+historique vide = history is empty
+presse-papiers occupé par une autre app = another app is using the clipboard
+écriture du presse-papiers refusée = couldn't write to the clipboard
+dossier {d} : {e} = folder {d}: {e}
+journal : {e} = history file: {e}
+image introuvable : {e} = image not found: {e}
+image abîmée : {e} = damaged image: {e}
+image incohérente = invalid image data
+PNG : {e} = PNG: {e}
+date invalide : {d} (attendu AAAA-MM-JJ) = invalid date: {d} (expected YYYY-MM-DD)
+clé non enregistrée : {e} = couldn't save the encryption key: {e}
+clé illisible : {e} = couldn't read the encryption key: {e}
+clé abîmée = the encryption key is damaged
+bloc trop court = encrypted data is truncated
+bloc illisible = couldn't decrypt the data
+DPAPI a refusé la clé (autre compte Windows ?) = Windows couldn't unlock the encryption key (is this a different Windows account?)

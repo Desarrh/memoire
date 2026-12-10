@@ -13,6 +13,7 @@ mod transform;
 mod watch;
 
 use egui_software_backend::{BufferMutRef, ColorFieldOrder, EguiSoftwareRender};
+use socle::tr;
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -183,7 +184,7 @@ impl Runner {
         raw.events.push(egui::Event::PointerGone);
         g.window.request_redraw();
         if let (Err(m), Some(a)) = (res, self.app.as_mut()) {
-            a.toast(format!("Glisser impossible : {m}"), true);
+            a.toast(tr!("Glisser impossible : {e}", e = m), true);
         }
     }
 
@@ -253,7 +254,7 @@ impl Runner {
             let shot = match capture::grab() {
                 Ok(f) => capture::select(&f, capture::Mode::Region),
                 Err(e) => {
-                    let _ = p.send_event(UserEvent::Job(app::Job::Info(format!("Capture impossible : {e}"), true)));
+                    let _ = p.send_event(UserEvent::Job(app::Job::Info(tr!("Capture impossible : {e}", e = e), true)));
                     None
                 }
             };
@@ -295,7 +296,7 @@ impl ApplicationHandler<UserEvent> for Runner {
             });
             let mut a = app::App::new(&self.ctx, s, data_dir(), wake);
             a.hwnd = hwnd;
-            if let Some(msg) = socle::crash::pending("Memoire") {
+            if let Some(msg) = socle::crash::pending_toast("Memoire", "Mémoire") {
                 a.toast(msg, true);
             }
             if !test {
@@ -456,8 +457,8 @@ pub fn cli_search(dir: &std::path::Path, q: &str, max: usize) -> String {
         .map(|e| {
             let line = app::one_line(&e.text);
             let apercu = match e.kind {
-                store::Kind::Image if line.is_empty() => format!("Image {} × {}", e.w, e.h),
-                store::Kind::Image => format!("Image : {line}"),
+                store::Kind::Image if line.is_empty() => tr!("Image {w} × {h}", w = e.w, h = e.h),
+                store::Kind::Image => tr!("Image : {t}", t = line),
                 _ => line,
             };
             let apercu: String = apercu.chars().take(120).collect();
@@ -492,6 +493,9 @@ fn window_icon() -> Option<winit::window::Icon> {
 fn main() {
     socle::crash::install("Memoire", env!("CARGO_PKG_VERSION"));
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // avant tout texte affiché, y compris par les commandes sans fenêtre
+    let settings: app::Settings = socle::settings::load("Memoire");
+    socle::i18n::init(&[("en", include_str!("../lang/en.txt"))], &settings.langue);
     // Pour Bilan : statistiques de la semaine, sans contenu, en lecture seule
     if args.iter().any(|a| a == "--stats-semaine") {
         let date = args.iter().position(|a| a == "--semaine").and_then(|i| args.get(i + 1)).map(String::as_str);
@@ -550,6 +554,14 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn anglais_complet() {
+        let en = include_str!("../lang/en.txt");
+        socle::i18n::check(en).unwrap();
+        let manque = socle::i18n::missing(std::path::Path::new("src"), en);
+        assert!(manque.is_empty(), "textes sans anglais : {manque:#?}");
+    }
 
     /// `--chercher` pour le Lanceur : secrets jamais listés, aperçu sur une ligne, rapide sur 5 000 entrées.
     #[test]

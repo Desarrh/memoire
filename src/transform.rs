@@ -1,5 +1,7 @@
 //! Transformations de texte pour le presse-papiers.
 
+use socle::tr;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Transform { JsonPretty, JsonCompact, Upper, Lower, Title, WinToUnix, UnixToWin, Trim, OneLine }
 
@@ -11,15 +13,15 @@ impl Transform {
 
     pub fn label(self) -> &'static str {
         match self {
-            Transform::JsonPretty => "JSON indenté",
-            Transform::JsonCompact => "JSON compact",
-            Transform::Upper => "MAJUSCULES",
-            Transform::Lower => "minuscules",
-            Transform::Title => "Initiales Majuscules",
-            Transform::WinToUnix => "Chemin Windows → Unix",
-            Transform::UnixToWin => "Chemin Unix → Windows",
-            Transform::Trim => "Nettoyer les espaces",
-            Transform::OneLine => "Tout sur une ligne",
+            Transform::JsonPretty => tr!("JSON indenté"),
+            Transform::JsonCompact => tr!("JSON compact"),
+            Transform::Upper => tr!("MAJUSCULES"),
+            Transform::Lower => tr!("minuscules"),
+            Transform::Title => tr!("Initiales Majuscules"),
+            Transform::WinToUnix => tr!("Chemin Windows → Unix"),
+            Transform::UnixToWin => tr!("Chemin Unix → Windows"),
+            Transform::Trim => tr!("Nettoyer les espaces"),
+            Transform::OneLine => tr!("Tout sur une ligne"),
         }
     }
 }
@@ -97,7 +99,7 @@ fn trim(s: &str) -> String {
 fn json(s: &str, joli: bool) -> Result<String, String> {
     let t = s.trim();
     if !t.starts_with('{') && !t.starts_with('[') {
-        return Err("Ce n'est pas du JSON : il doit commencer par « { » ou « [ ».".into());
+        return Err(tr!("Ce n'est pas du JSON : il doit commencer par « { » ou « [ ».").into());
     }
     let nl = |o: &mut String, d: usize| {
         if joli {
@@ -111,7 +113,7 @@ fn json(s: &str, joli: bool) -> Result<String, String> {
     let mut fini = false;
     while let Some(c) = it.next() {
         if fini && !c.is_whitespace() {
-            return Err("Du texte suit la fin du JSON.".into());
+            return Err(tr!("Du texte suit la fin du JSON.").into());
         }
         match c {
             '"' => {
@@ -130,7 +132,7 @@ fn json(s: &str, joli: bool) -> Result<String, String> {
                     }
                 }
                 if !clos {
-                    return Err("Chaîne de caractères non terminée : il manque un guillemet fermant.".into());
+                    return Err(tr!("Chaîne de caractères non terminée : il manque un guillemet fermant.").into());
                 }
             }
             '{' | '[' => {
@@ -150,7 +152,7 @@ fn json(s: &str, joli: bool) -> Result<String, String> {
             }
             '}' | ']' => {
                 if pile.pop() != Some(c) {
-                    return Err(format!("« {c} » inattendu : accolades ou crochets déséquilibrés."));
+                    return Err(tr!("« {c} » inattendu : accolades ou crochets déséquilibrés.", c = c));
                 }
                 nl(&mut o, pile.len());
                 o.push(c);
@@ -166,7 +168,7 @@ fn json(s: &str, joli: bool) -> Result<String, String> {
         }
     }
     match pile.last() {
-        Some(f) => Err(format!("JSON incomplet : il manque « {f} » avant la fin.")),
+        Some(f) => Err(tr!("JSON incomplet : il manque « {f} » avant la fin.", f = f)),
         None => Ok(o),
     }
 }

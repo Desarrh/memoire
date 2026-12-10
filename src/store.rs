@@ -5,6 +5,7 @@
 
 use crate::crypt::Crypt;
 use serde::{Deserialize, Serialize};
+use socle::tr;
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -78,14 +79,14 @@ impl Store {
     /// Lecture seule (CLI pendant que l'app tourne) : ni création, ni compaction, ni écriture.
     pub fn open_read(dir: &Path) -> Result<Self, String> {
         if !dir.join("cle.bin").exists() || !dir.join("journal.bin").exists() {
-            return Err("historique vide".into());
+            return Err(tr!("historique vide").into());
         }
         Self::open_with(dir, false)
     }
 
     fn open_with(dir: &Path, write: bool) -> Result<Self, String> {
         if write {
-            std::fs::create_dir_all(dir.join("img")).map_err(|e| format!("dossier {} : {e}", dir.display()))?;
+            std::fs::create_dir_all(dir.join("img")).map_err(|e| tr!("dossier {d} : {e}", d = dir.display(), e = e))?;
         }
         let crypt = Crypt::open(&dir.join("cle.bin"))?;
         let path = dir.join("journal.bin");
@@ -93,7 +94,7 @@ impl Store {
         let data = match std::fs::read(&path) {
             Ok(d) => d,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-            Err(e) => return Err(format!("journal : {e}")),
+            Err(e) => return Err(tr!("journal : {e}", e = e)),
         };
         let mut map: BTreeMap<u64, Entry> = BTreeMap::new();
         let (mut i, mut ops) = (0usize, 0usize);
@@ -118,12 +119,12 @@ impl Store {
         }
         // retirer la fin tronquée, sinon tout ce qui serait ajouté derrière deviendrait illisible
         if write && i < data.len() {
-            std::fs::OpenOptions::new().write(true).open(&path).and_then(|f| f.set_len(i as u64)).map_err(|e| format!("journal : {e}"))?;
+            std::fs::OpenOptions::new().write(true).open(&path).and_then(|f| f.set_len(i as u64)).map_err(|e| tr!("journal : {e}", e = e))?;
         }
         let mut entries: Vec<Entry> = map.into_values().collect();
         entries.sort_by(|a, b| b.t.cmp(&a.t).then(b.id.cmp(&a.id)));
         let next_id = entries.iter().map(|e| e.id).max().unwrap_or(0) + 1;
-        let file = if write { std::fs::OpenOptions::new().create(true).append(true).open(&path) } else { std::fs::File::open(&path) }.map_err(|e| format!("journal : {e}"))?;
+        let file = if write { std::fs::OpenOptions::new().create(true).append(true).open(&path) } else { std::fs::File::open(&path) }.map_err(|e| tr!("journal : {e}", e = e))?;
         let mut s = Store { dir: dir.to_path_buf(), crypt, file, entries, ops, next_id, generation: 1 };
         if write && s.ops > 1000 && s.ops > s.entries.len() * 2 {
             let _ = s.compact();
@@ -215,7 +216,7 @@ impl Store {
         }
         let path = self.dir.join("journal.bin");
         socle::paths::write_atomic(&path, &buf)?;
-        self.file = std::fs::OpenOptions::new().append(true).open(&path).map_err(|e| format!("journal : {e}"))?;
+        self.file = std::fs::OpenOptions::new().append(true).open(&path).map_err(|e| tr!("journal : {e}", e = e))?;
         self.ops = self.entries.len();
         Ok(())
     }
@@ -252,9 +253,9 @@ fn img_path(dir: &Path, id: u64) -> PathBuf {
 }
 
 fn load_image(c: &Crypt, dir: &Path, id: u64) -> Result<(Vec<u8>, u32, u32), String> {
-    let data = std::fs::read(img_path(dir, id)).map_err(|e| format!("image introuvable : {e}"))?;
+    let data = std::fs::read(img_path(dir, id)).map_err(|e| tr!("image introuvable : {e}", e = e))?;
     let png = c.open_box(&data)?;
-    let img = image::load_from_memory_with_format(&png, image::ImageFormat::Png).map_err(|e| format!("image abîmée : {e}"))?.to_rgba8();
+    let img = image::load_from_memory_with_format(&png, image::ImageFormat::Png).map_err(|e| tr!("image abîmée : {e}", e = e))?.to_rgba8();
     let (w, h) = img.dimensions();
     Ok((img.into_raw(), w, h))
 }
@@ -294,12 +295,12 @@ impl ImageReader {
     }
 
     pub fn thumb_from(&self, id: u64, rgba: &[u8], w: u32, h: u32) -> Result<(Vec<u8>, u32, u32), String> {
-        let img = image::RgbaImage::from_raw(w, h, rgba.to_vec()).ok_or("image incohérente")?;
+        let img = image::RgbaImage::from_raw(w, h, rgba.to_vec()).ok_or(tr!("image incohérente"))?;
         let k = (360.0 / w.max(h) as f32).min(1.0);
         let (tw, th) = (((w as f32 * k) as u32).max(1), ((h as f32 * k) as u32).max(1));
         let t = image::imageops::thumbnail(&img, tw, th);
         let mut png = Vec::new();
-        t.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(|e| format!("PNG : {e}"))?;
+        t.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(|e| tr!("PNG : {e}", e = e))?;
         let _ = socle::paths::write_atomic(&self.thumb_path(id), &self.crypt.seal(&png));
         Ok((t.into_raw(), tw, th))
     }
@@ -310,7 +311,7 @@ impl ImageReader {
         let mut png = Vec::new();
         image::codecs::png::PngEncoder::new_with_quality(&mut png, image::codecs::png::CompressionType::Fast, image::codecs::png::FilterType::Adaptive)
             .write_image(rgba, w, h, image::ExtendedColorType::Rgba8)
-            .map_err(|e| format!("PNG : {e}"))?;
+            .map_err(|e| tr!("PNG : {e}", e = e))?;
         let sealed = self.crypt.seal(&png);
         socle::paths::write_atomic(&img_path(&self.dir, id), &sealed)?;
         Ok(sealed.len() as u64)
@@ -341,7 +342,7 @@ pub fn count(dir: &Path, capture: bool) {
 pub fn week_json(dir: &Path, date: Option<&str>) -> Result<String, String> {
     use chrono::{Datelike, Duration, NaiveDate};
     let day = match date {
-        Some(d) => NaiveDate::parse_from_str(d, "%Y-%m-%d").map_err(|_| format!("date invalide : {d} (attendu AAAA-MM-JJ)"))?,
+        Some(d) => NaiveDate::parse_from_str(d, "%Y-%m-%d").map_err(|_| tr!("date invalide : {d} (attendu AAAA-MM-JJ)", d = d))?,
         None => chrono::Local::now().date_naive(),
     };
     let monday = day - Duration::days(day.weekday().num_days_from_monday() as i64);

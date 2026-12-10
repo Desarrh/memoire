@@ -130,13 +130,13 @@ pub fn grab() -> Result<Frame, String> {
         let y = GetSystemMetrics(SM_YVIRTUALSCREEN);
         let w = GetSystemMetrics(SM_CXVIRTUALSCREEN);
         let h = GetSystemMetrics(SM_CYVIRTUALSCREEN);
-        if w <= 0 || h <= 0 { return Err("bureau virtuel vide".into()); }
-        let s = Surf::new(w, h).ok_or_else(|| "CreateDIBSection a échoué".to_string())?;
+        if w <= 0 || h <= 0 { return Err(socle::tr!("bureau virtuel vide").into()); }
+        let s = Surf::new(w, h).ok_or_else(|| socle::tr!("{f} a échoué", f = "CreateDIBSection"))?;
         let scr = GetDC(null_mut());
-        if scr.is_null() { return Err("GetDC(écran) a échoué".into()); }
+        if scr.is_null() { return Err(socle::tr!("{f} a échoué", f = "GetDC")); }
         let ok = BitBlt(s.dc, 0, 0, w, h, scr, x, y, SRCCOPY | CAPTUREBLT);
         ReleaseDC(null_mut(), scr);
-        if ok == 0 { return Err(format!("BitBlt a échoué ({})", GetLastError())); }
+        if ok == 0 { return Err(socle::tr!("{f} a échoué", f = format!("BitBlt ({})", GetLastError()))); }
         GdiFlush();
         let bgra = std::slice::from_raw_parts(s.bits, w as usize * h as usize * 4).to_vec();
         drop(s);
@@ -259,7 +259,7 @@ unsafe fn run_overlay(frame: &Frame, mode: Mode) -> Option<Rect> {
         lw: 160, lh: 24,
     }));
 
-    let title = wide("Mémoire — capture");
+    let title = wide(socle::tr!("Mémoire — capture"));
     let hwnd = CreateWindowExW(
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW, class.as_ptr(), title.as_ptr(), WS_POPUP,
         frame.x, frame.y, cw, ch, null_mut(), null_mut(), hinst, null(),

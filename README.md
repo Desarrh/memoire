@@ -13,6 +13,14 @@ A long-memory clipboard and screenshot tool for Windows, written in Rust. It is 
   - Storage is encrypted: the key is protected by DPAPI and each entry is encrypted with ChaCha20-Poly1305.
 - **Alt+V** opens the history (fallback: Ctrl+Shift+V). Win+V and Print Screen are left to Windows.
 
+## Language
+
+The interface is available in **English** and **French**. It follows your Windows display language; to switch, press **Ctrl+K** and choose *Language*.
+
+## Command line
+
+`Memoire.exe --chercher <query> --json [--max 20]` searches the history without opening a window (secrets are never listed), and `Memoire.exe --copier <id>` puts a result back on the clipboard.
+
 `Memoire.exe --stats-semaine --json [--semaine YYYY-MM-DD]` prints weekly counts (no content), for example `{"v":1,"debut":"2026-11-23","copies":12,"captures":3,"par_jour":[…]}`.
 
 Build: `cargo build --release`. GPL-3.0-or-later license.

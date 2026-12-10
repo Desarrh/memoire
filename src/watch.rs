@@ -6,6 +6,7 @@
 //!   plan est dans la liste « laisser Alt+V », pour ne jamais lui voler son raccourci.
 
 use crate::clip;
+use socle::tr;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicIsize, Ordering};
 use windows_sys::Win32::Foundation::*;
@@ -43,6 +44,8 @@ pub static HWND_WATCH: AtomicIsize = AtomicIsize::new(0);
 const WM_TRAY: u32 = WM_APP + 1;
 /// wParam = numéro de séquence du presse-papiers à effacer dans 30 s
 pub const WM_CLEAR_LATER: u32 = WM_APP + 2;
+/// la langue a changé : réécrire l'infobulle de l'icône
+pub const WM_LANG: u32 = WM_APP + 3;
 const HK_HISTORY: i32 = 1;
 const HK_CAPTURE: i32 = 2;
 const TIMER_CLEAR: usize = 7;
@@ -98,17 +101,17 @@ fn apply_hotkeys(hwnd: HWND, warn: bool) {
             HISTORY_ON.store(1, Ordering::Relaxed);
         } else if register(hwnd, HK_HISTORY, &c.fallback) {
             if warn {
-                send(Event::Warn(format!("{} est déjà pris par une autre app : historique sur {}", c.history, c.fallback)));
+                send(Event::Warn(tr!("{a} est déjà pris par une autre app : historique sur {b}", a = socle::i18n::keys(&c.history), b = socle::i18n::keys(&c.fallback))));
             }
             HISTORY_ON.store(1, Ordering::Relaxed);
         } else if warn {
-            send(Event::Warn(format!("Raccourcis {} et {} indisponibles (réglages)", c.history, c.fallback)));
+            send(Event::Warn(tr!("Raccourcis {a} et {b} indisponibles (réglages)", a = socle::i18n::keys(&c.history), b = socle::i18n::keys(&c.fallback))));
         }
     }
     if warn {
         unsafe { UnregisterHotKey(hwnd, HK_CAPTURE) };
         if !register(hwnd, HK_CAPTURE, &c.capture) {
-            send(Event::Warn(format!("{} est déjà pris : capture par l'icône de la zone de notification", c.capture)));
+            send(Event::Warn(tr!("{a} est déjà pris : capture par l'icône de la zone de notification", a = socle::i18n::keys(&c.capture))));
         }
     }
 }
@@ -121,7 +124,7 @@ unsafe extern "system" fn on_foreground(_: HWINEVENTHOOK, _: u32, _: HWND, _: i3
     }
 }
 
-fn tray(hwnd: HWND, add: bool) {
+fn tray(hwnd: HWND, op: NOTIFY_ICON_MESSAGE) {
     unsafe {
         let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
         nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
@@ -133,9 +136,9 @@ fn tray(hwnd: HWND, add: bool) {
         if nid.hIcon.is_null() {
             nid.hIcon = LoadIconW(std::ptr::null_mut(), IDI_APPLICATION);
         }
-        let tip = wide("Mémoire — presse-papiers et captures");
+        let tip = wide(tr!("Mémoire — presse-papiers et captures"));
         nid.szTip[..tip.len().min(127)].copy_from_slice(&tip[..tip.len().min(127)]);
-        Shell_NotifyIconW(if add { NIM_ADD } else { NIM_DELETE }, &nid);
+        Shell_NotifyIconW(op, &nid);
     }
 }
 
@@ -143,11 +146,11 @@ fn menu(hwnd: HWND) {
     unsafe {
         let m = CreatePopupMenu();
         let (hist, cap) = CONFIG.lock().ok().and_then(|c| c.as_ref().map(|c| (c.history.clone(), c.capture.clone()))).unwrap_or_default();
-        AppendMenuW(m, MF_STRING, 1, wide(&format!("Historique\t{hist}")).as_ptr());
-        AppendMenuW(m, MF_STRING, 2, wide(&format!("Capture\t{cap}")).as_ptr());
-        AppendMenuW(m, MF_STRING, 3, wide("Mettre en pause / reprendre").as_ptr());
+        AppendMenuW(m, MF_STRING, 1, wide(&format!("{}\t{}", tr!("Historique"), socle::i18n::keys(&hist))).as_ptr());
+        AppendMenuW(m, MF_STRING, 2, wide(&format!("{}\t{}", tr!("Capture"), socle::i18n::keys(&cap))).as_ptr());
+        AppendMenuW(m, MF_STRING, 3, wide(tr!("Mettre en pause / reprendre")).as_ptr());
         AppendMenuW(m, MF_SEPARATOR, 0, std::ptr::null());
-        AppendMenuW(m, MF_STRING, 4, wide("Quitter Mémoire").as_ptr());
+        AppendMenuW(m, MF_STRING, 4, wide(tr!("Quitter Mémoire")).as_ptr());
         let mut pt = POINT { x: 0, y: 0 };
         GetCursorPos(&mut pt);
         SetForegroundWindow(hwnd); // nécessaire pour que le menu se ferme au clic à côté
@@ -202,10 +205,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             clip::clear_if(hwnd, CLEAR_SEQ.load(Ordering::Relaxed) as u32);
             0
         }
+        WM_LANG => {
+            tray(hwnd, NIM_MODIFY);
+            0
+        }
         _ => {
             // l'Explorateur a redémarré : remettre l'icône
             if msg != 0 && msg as isize == TASKBAR.load(Ordering::Relaxed) {
-                tray(hwnd, true);
+                tray(hwnd, NIM_ADD);
             }
             if msg == WM_CREATE {
                 TASKBAR.store(unsafe { RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()) } as isize, Ordering::Relaxed);
@@ -229,7 +236,7 @@ pub fn start(cfg: Config, sink: Sink) {
             // fenêtre de premier niveau jamais affichée (une fenêtre « message-only » ne reçoit pas TaskbarCreated)
             let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, class.as_ptr(), wide("Mémoire").as_ptr(), WS_POPUP, 0, 0, 0, 0, std::ptr::null_mut(), std::ptr::null_mut(), inst, std::ptr::null());
             if hwnd.is_null() {
-                send(Event::Warn("veille du presse-papiers impossible".into()));
+                send(Event::Warn(tr!("veille du presse-papiers impossible").into()));
                 return;
             }
             HWND_WATCH.store(hwnd as isize, Ordering::Relaxed);
@@ -238,14 +245,14 @@ pub fn start(cfg: Config, sink: Sink) {
             }
             AddClipboardFormatListener(hwnd);
             apply_hotkeys(hwnd, true);
-            tray(hwnd, true);
+            tray(hwnd, NIM_ADD);
             SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, std::ptr::null_mut(), Some(on_foreground), 0, 0, WINEVENT_OUTOFCONTEXT);
             let mut msg: MSG = std::mem::zeroed();
             while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
-            tray(hwnd, false);
+            tray(hwnd, NIM_DELETE);
         })
         .ok();
 }
@@ -261,7 +268,7 @@ pub fn post(msg: u32, wp: usize) {
 pub fn stop() {
     let h = HWND_WATCH.load(Ordering::Relaxed);
     if h != 0 {
-        tray(h as HWND, false);
+        tray(h as HWND, NIM_DELETE);
     }
 }
 

@@ -1195,7 +1195,7 @@ dependencies = [
 
 [[package]]
 name = "memoire"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "bytemuck",
  "chacha20poly1305",
@@ -2105,6 +2105,7 @@ dependencies = [
 [[package]]
 name = "socle"
 version = "0.1.7"
+source = "git+https://github.com/Desarrh/socle?tag=v0.1.7#056e0ec8c3ca4817db393a0e45cf88b6ebf5cee9"
 dependencies = [
  "egui",
  "memchr",
