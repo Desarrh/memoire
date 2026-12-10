@@ -1,5 +1,7 @@
 # Mémoire
 
+**[⬇ Télécharger Memoire.exe / Download Memoire.exe](https://github.com/Desarrh/memoire/releases/latest/download/Memoire.exe)**
+
 A long-memory clipboard and screenshot tool for Windows, written in Rust. It is a single portable exe, it runs without admin rights, and everything stays local.
 
 - **Clipboard history kept for months**: text, images and copied files (by path). Fuzzy search covers the text and the text recognised in images. You can pin entries, filter links, multi-select (Ctrl/Shift+click) and copy the lot, and press Alt+1…9 to copy one of the first nine.
@@ -15,7 +17,7 @@ A long-memory clipboard and screenshot tool for Windows, written in Rust. It is 
 
 ## Language
 
-The interface is available in **English** and **French**. It follows your Windows display language; to switch, press **Ctrl+K** and choose *Language*.
+The interface is available in **English** and **French**. It follows your Windows regional format; to switch, press **Ctrl+K** and choose *Language*.
 
 ## Command line
 
