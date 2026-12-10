@@ -412,7 +412,7 @@ impl App {
                 Err(m) => return self.toast(m, true),
             },
         };
-        match clip::write(self.hwnd as _, &data) {
+        match clip::write(self.hwnd as _, &data, e.secret) {
             Ok(()) => {
                 if let Some(st) = self.store.as_mut() {
                     st.update(id, true, |_| {});
@@ -482,9 +482,10 @@ impl App {
             (_, false) => Data::Files(files.iter().map(|p| p.to_string_lossy().into_owned()).collect()),
             (None, true) => return,
         };
-        match clip::write(self.hwnd as _, &data) {
+        let secret = self.store.as_ref().is_some_and(|st| ids.iter().any(|i| st.get(*i).is_some_and(|e| e.secret)));
+        match clip::write(self.hwnd as _, &data, secret) {
             Ok(()) => {
-                if self.store.as_ref().is_some_and(|st| ids.iter().any(|i| st.get(*i).is_some_and(|e| e.secret))) && self.s.effacer_secrets_30s {
+                if secret && self.s.effacer_secrets_30s {
                     crate::watch::post(crate::watch::WM_CLEAR_LATER, clip::seq() as usize);
                 }
                 self.copied();
@@ -548,7 +549,7 @@ impl App {
             "ocr" => {
                 if let Some(e) = self.selected().filter(|e| e.kind == Kind::Image && !e.text.trim().is_empty()) {
                     let t = e.text.clone();
-                    match clip::write(self.hwnd as _, &Data::Text(t)) {
+                    match clip::write(self.hwnd as _, &Data::Text(t), false) {
                         Ok(()) => self.copied(),
                         Err(m) => self.toast(m, true),
                     }
@@ -1075,7 +1076,7 @@ impl App {
         let Some(ed) = self.editor.take() else { return };
         let img = annotate::render(&ed.base, ed.w, ed.h, &ed.marks);
         let data = Data::Image { rgba: img, w: ed.w, h: ed.h };
-        if let Err(m) = clip::write(self.hwnd as _, &data) {
+        if let Err(m) = clip::write(self.hwnd as _, &data, false) {
             self.toast(m, true);
         }
         let Data::Image { rgba, w, h } = data else { return };

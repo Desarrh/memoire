@@ -11,7 +11,7 @@ fn main() {
             .set("InternalName", "memoire")
             .set("OriginalFilename", "Memoire.exe")
             .set("CompanyName", "Desarrh")
-            .set("LegalCopyright", "MIT");
+            .set("LegalCopyright", "GPL-3.0-or-later");
         if let Err(e) = res.compile() {
             println!("cargo:warning=icône non intégrée : {e}");
         }

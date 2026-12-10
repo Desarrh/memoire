@@ -43,7 +43,6 @@ pub static HWND_WATCH: AtomicIsize = AtomicIsize::new(0);
 const WM_TRAY: u32 = WM_APP + 1;
 /// wParam = numéro de séquence du presse-papiers à effacer dans 30 s
 pub const WM_CLEAR_LATER: u32 = WM_APP + 2;
-const WM_RELOAD: u32 = WM_APP + 3;
 const HK_HISTORY: i32 = 1;
 const HK_CAPTURE: i32 = 2;
 const TIMER_CLEAR: usize = 7;
@@ -201,10 +200,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_TIMER if wp == TIMER_CLEAR => {
             unsafe { KillTimer(hwnd, TIMER_CLEAR) };
             clip::clear_if(hwnd, CLEAR_SEQ.load(Ordering::Relaxed) as u32);
-            0
-        }
-        WM_RELOAD => {
-            apply_hotkeys(hwnd, true);
             0
         }
         _ => {

@@ -480,7 +480,7 @@ fn cli_copy(dir: &std::path::Path, id: u64) -> bool {
             Err(_) => return false,
         },
     };
-    clip::write(std::ptr::null_mut(), &data).is_ok()
+    clip::write(std::ptr::null_mut(), &data, false).is_ok()
 }
 
 fn window_icon() -> Option<winit::window::Icon> {

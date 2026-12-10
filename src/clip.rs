@@ -45,18 +45,15 @@ fn excluded() -> bool {
         if IsClipboardFormatAvailable(fmt("ExcludeClipboardContentFromMonitorProcessing")) != 0 || IsClipboardFormatAvailable(fmt("Clipboard Viewer Ignore")) != 0 {
             return true;
         }
-        for name in ["CanIncludeInClipboardHistory", "CanUploadToCloudClipboard"] {
-            let f = fmt(name);
-            if name.starts_with("CanInclude") && IsClipboardFormatAvailable(f) != 0 {
-                let h = GetClipboardData(f);
-                if !h.is_null() {
-                    let p = GlobalLock(h) as *const u32;
-                    let v = if p.is_null() { 1 } else { *p };
-                    GlobalUnlock(h);
-                    if v == 0 {
-                        return true;
-                    }
-                }
+        // CanIncludeInClipboardHistory = 0 : même demande
+        let f = fmt("CanIncludeInClipboardHistory");
+        if IsClipboardFormatAvailable(f) != 0 {
+            let h = GetClipboardData(f);
+            if !h.is_null() {
+                let p = GlobalLock(h) as *const u32;
+                let v = if p.is_null() { 1 } else { *p };
+                GlobalUnlock(h);
+                return v == 0;
             }
         }
     }
@@ -222,20 +219,13 @@ fn global(bytes: &[u8]) -> HANDLE {
 }
 
 /// Remplace le presse-papiers. `hwnd` : une fenêtre à nous (le propriétaire, pour ignorer notre propre copie).
-pub fn write(hwnd: HWND, data: &Data) -> Result<(), String> {
+/// `secret` : demande à Windows de ne le garder ni dans Win+V ni dans le cloud.
+pub fn write(hwnd: HWND, data: &Data, secret: bool) -> Result<(), String> {
     let mut parts: Vec<(u32, Vec<u8>)> = Vec::new();
     match data {
         Data::Text(s) => parts.push((CF_UNICODETEXT as u32, s.encode_utf16().chain([0]).flat_map(|c| c.to_le_bytes()).collect())),
         Data::Files(v) => {
-            // DROPFILES (20 octets) + chemins UTF-16 séparés par \0, terminés par \0\0
-            let mut b = vec![0u8; 20];
-            b[0] = 20;
-            b[16] = 1; // fWide
-            for p in v {
-                b.extend(p.encode_utf16().chain([0]).flat_map(|c| c.to_le_bytes()));
-            }
-            b.extend([0, 0]);
-            parts.push((CF_HDROP as u32, b));
+            parts.push((CF_HDROP as u32, crate::drag::dropfiles(&v.iter().map(std::path::PathBuf::from).collect::<Vec<_>>())));
             parts.push((CF_UNICODETEXT as u32, v.join("\r\n").encode_utf16().chain([0]).flat_map(|c| c.to_le_bytes()).collect()));
         }
         Data::Image { rgba, w, h } => {
@@ -250,6 +240,11 @@ pub fn write(hwnd: HWND, data: &Data) -> Result<(), String> {
                 b.extend([p[2], p[1], p[0], p[3]]);
             }
             parts.push((CF_DIB as u32, b));
+        }
+    }
+    if secret {
+        for name in ["ExcludeClipboardContentFromMonitorProcessing", "CanIncludeInClipboardHistory", "CanUploadToCloudClipboard"] {
+            parts.push((fmt(name), 0u32.to_le_bytes().to_vec()));
         }
     }
     unsafe {
@@ -267,7 +262,6 @@ pub fn write(hwnd: HWND, data: &Data) -> Result<(), String> {
                 ok = false;
             }
         }
-        // pas d'historique Windows (Win+V) ni de cloud pour ce que nous recopions : c'est déjà chez nous
         CloseClipboard();
         if ok { Ok(()) } else { Err("écriture du presse-papiers refusée".into()) }
     }

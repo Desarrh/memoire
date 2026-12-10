@@ -89,7 +89,12 @@ impl Store {
         }
         let crypt = Crypt::open(&dir.join("cle.bin"))?;
         let path = dir.join("journal.bin");
-        let data = std::fs::read(&path).unwrap_or_default();
+        // un journal illisible n'est pas un journal vide : on repartirait des mêmes ids et on écraserait les images
+        let data = match std::fs::read(&path) {
+            Ok(d) => d,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => return Err(format!("journal : {e}")),
+        };
         let mut map: BTreeMap<u64, Entry> = BTreeMap::new();
         let (mut i, mut ops) = (0usize, 0usize);
         while i + 4 <= data.len() {
@@ -110,6 +115,10 @@ impl Store {
             }
             ops += 1;
             i += 4 + n;
+        }
+        // retirer la fin tronquée, sinon tout ce qui serait ajouté derrière deviendrait illisible
+        if write && i < data.len() {
+            std::fs::OpenOptions::new().write(true).open(&path).and_then(|f| f.set_len(i as u64)).map_err(|e| format!("journal : {e}"))?;
         }
         let mut entries: Vec<Entry> = map.into_values().collect();
         entries.sort_by(|a, b| b.t.cmp(&a.t).then(b.id.cmp(&a.id)));
@@ -391,6 +400,20 @@ pub mod tests {
         assert!(s.get(1).unwrap().pinned);
         assert!(!std::fs::read(d.join("journal.bin")).unwrap().windows(4).any(|w| w == b"deux"), "en clair sur le disque");
         s.compact().unwrap();
+        let s = Store::open(&d).unwrap();
+        assert_eq!(s.entries.len(), 2);
+    }
+
+    /// Coupure pendant une écriture : les entrées ajoutées ensuite doivent survivre.
+    #[test]
+    fn journal_tronque() {
+        let d = tmp("cut");
+        Store::open(&d).unwrap().add(txt("avant"));
+        let p = d.join("journal.bin");
+        let mut b = std::fs::read(&p).unwrap();
+        b.extend([200, 0, 0, 0, 1, 2, 3]);
+        std::fs::write(&p, b).unwrap();
+        Store::open(&d).unwrap().add(txt("après"));
         let s = Store::open(&d).unwrap();
         assert_eq!(s.entries.len(), 2);
     }
