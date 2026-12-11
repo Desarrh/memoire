@@ -650,8 +650,15 @@ impl App {
         let y = s.bottom() - 18.0;
         let (lx, rx) = (s.left() + MARGE, s.right() - MARGE);
         let image = self.hab.avec_image();
-        let (etat, coul) = if self.paused { (tr!("● en pause"), p.del) } else { (tr!("● enregistrement actif"), p.add) };
-        let er = texte(ui, pos2(rx, y), Align2::RIGHT_CENTER, etat, f(12.0), coul);
+        // actif : un point vert (détail en infobulle) ; en pause : écrit, en rouge
+        let er = if self.paused {
+            texte(ui, pos2(rx, y), Align2::RIGHT_CENTER, tr!("● en pause"), f(12.0), p.del)
+        } else {
+            let r = Rect::from_center_size(pos2(rx - 6.0, y), vec2(12.0, 12.0));
+            ui.interact(r, Id::unique("etat"), Sense::hover()).on_hover_text(tr!("Enregistrement actif"));
+            ui.painter().circle_filled(r.center(), 3.5, p.add);
+            r
+        };
         if image {
             self.hab.marquer(ui.ctx(), er.expand2(vec2(10.0, 5.0)), 8.0);
         }

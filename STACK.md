@@ -1,4 +1,4 @@
-# Mémoire — stack technique (v0.5.0)
+# Mémoire — stack technique (v0.5.1)
 
 ## 1. But et direction
 Presse-papiers à mémoire longue + capture d'écran, avec OCR local. Remplace Win+V (sans le désactiver) et l'outil Capture. Tout reste local et chiffré.
