@@ -14,6 +14,8 @@ A long-memory clipboard and screenshot tool for Windows, written in Rust. It is 
   - Password managers (`ExcludeClipboardContentFromMonitorProcessing`) and private browsing windows are never recorded.
   - Storage is encrypted: the key is protected by DPAPI and each entry is encrypted with ChaCha20-Poly1305.
 - **Alt+V** opens the history (fallback: Ctrl+Shift+V). Win+V and Print Screen are left to Windows.
+- **Today at a glance**: the history opens on today's items, shown as cards by type (link, command, image with its recognized text, hidden secret, JSON, file, text). ← → or the recent-day row go back in time; search covers the whole history and groups results by day. **Space** opens an item large (full text, or image + recognized text, with Copy, Copy as…, Annotate, Pin).
+- **Appearance**: plain beige background by default, light or warm dark theme; an optional background image (Windows wallpaper, Spotlight, your own image or folder) from the Appearance panel or Ctrl+K.
 
 ## Language
 

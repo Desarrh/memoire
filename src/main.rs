@@ -3,6 +3,7 @@
 mod annotate;
 mod app;
 mod capture;
+mod cartes;
 mod clip;
 mod crypt;
 mod drag;
@@ -54,6 +55,23 @@ struct Runner {
     /// cachée par perte du focus : un clic sur l'icône juste après doit fermer, pas rouvrir
     hidden_at: Instant,
     dragging: bool,
+    trace_fait: bool,
+    cree_a: Instant,
+}
+
+/// Millisecondes écoulées depuis la création du processus (mesure du démarrage).
+fn depuis_creation_ms() -> f64 {
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+    let z = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+    let (mut c, mut e, mut k, mut u) = (z, z, z, z);
+    if unsafe { GetProcessTimes(GetCurrentProcess(), &mut c, &mut e, &mut k, &mut u) } == 0 {
+        return -1.0;
+    }
+    let cree = ((c.dwHighDateTime as u64) << 32 | c.dwLowDateTime as u64) as f64;
+    let unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    let maintenant = unix.as_nanos() as f64 / 100.0 + 116_444_736_000_000_000.0;
+    (maintenant - cree) / 10_000.0
 }
 
 fn data_dir() -> PathBuf {
@@ -122,6 +140,7 @@ impl Runner {
         let (Some(gfx), Some(app)) = (self.gfx.as_mut(), self.app.as_mut()) else { return };
         let size = gfx.window.inner_size();
         let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else { return };
+        let gfx_hwnd = hwnd_of(&gfx.window);
         let mut raw = gfx.egui.take_egui_input(&gfx.window);
         socle::testmode::prepare_input(&mut raw);
         let out = self.ctx.run_ui(raw, |ui| app.frame(ui));
@@ -131,15 +150,44 @@ impl Runner {
             return;
         }
         let Ok(mut buf) = gfx.surface.buffer_mut() else { return };
-        let bg = app.pal.bg;
-        buf.fill(((bg.r() as u32) << 16) | ((bg.g() as u32) << 8) | bg.b() as u32);
+        // fond d'image et verre (ou couleur unie), puis egui par-dessus
+        app.hab.composer(&self.ctx, &mut buf, w.get() as usize, h.get() as usize);
+        if !app.hab.avec_image() && app.pal.clear_u32() != socle::theme::palette(app.pal.dark).clear_u32() {
+            buf.fill(app.pal.clear_u32()); // uni de Mémoire (brun nuit en sombre)
+        }
         {
             let px: &mut [[u8; 4]] = bytemuck::cast_slice_mut(&mut buf[..]);
             let mut target = BufferMutRef::new(px, w.get() as usize, h.get() as usize);
             gfx.renderer.render(&mut target, &prims, &out.textures_delta, out.pixels_per_point);
         }
         let _ = buf.present();
+        self.mesures(&gfx_hwnd);
         self.after_frame();
+    }
+
+    /// Mesures et capture des tests (variables d'environnement, sans effet sinon) :
+    /// `MEMOIRE_TRACE=<fichier>` ajoute le temps jusqu'à la 1re image présentée ;
+    /// en mode test, `MEMOIRE_CAPTURE=<png>` capture la fenêtre invisible puis quitte.
+    fn mesures(&mut self, hwnd: &isize) {
+        if !self.trace_fait {
+            self.trace_fait = true;
+            if let Some(f) = std::env::var_os("MEMOIRE_TRACE") {
+                use std::io::Write;
+                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(f) {
+                    let _ = writeln!(f, "premiere_image_ms={:.1}", depuis_creation_ms());
+                }
+            }
+        }
+        if let (true, Some(png)) = (socle::testmode::enabled(), std::env::var_os("MEMOIRE_CAPTURE")) {
+            let attente = std::env::var("MEMOIRE_CAPTURE_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(1500u64);
+            if self.cree_a.elapsed().as_millis() as u64 >= attente {
+                if let Some((w, h, px)) = socle::testmode::capture(*hwnd) {
+                    let _ = image::save_buffer(&png, &px, w, h, image::ColorType::Rgba8);
+                }
+                std::process::exit(0);
+            }
+            self.ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
     }
 
     /// Applique ce que l'interface a demandé (cacher, capturer, redimensionner, quitter).
@@ -204,7 +252,7 @@ impl Runner {
         let sf = g.window.scale_factor();
         let (cw, ch) = match content {
             Some(v) => ((v.x as f64 + 24.0 * sf).min(w as f64 * 0.92).max(520.0 * sf), (v.y as f64 + 70.0 * sf).min(h as f64 * 0.92).max(320.0 * sf)),
-            None => ((980.0 * sf).min(w as f64 * 0.9), (620.0 * sf).min(h as f64 * 0.85)),
+            None => ((1120.0 * sf).min(w as f64 * 0.9), (720.0 * sf).min(h as f64 * 0.85)),
         };
         let _ = g.window.request_inner_size(PhysicalSize::new(cw as u32, ch as u32));
         g.window.set_outer_position(PhysicalPosition::new(x + (w - cw as i32) / 2, y + (h - ch as i32) / 3));
@@ -271,7 +319,7 @@ impl ApplicationHandler<UserEvent> for Runner {
         let test = socle::testmode::enabled();
         let attrs = Window::default_attributes()
             .with_title("Mémoire")
-            .with_inner_size(LogicalSize::new(980.0, 620.0))
+            .with_inner_size(LogicalSize::new(1120.0, 720.0))
             .with_min_inner_size(LogicalSize::new(520.0, 320.0))
             .with_window_icon(window_icon())
             .with_visible(false)
@@ -289,7 +337,7 @@ impl ApplicationHandler<UserEvent> for Runner {
         let egui = egui_winit::State::new(self.ctx.clone(), egui::ViewportId::ROOT, &*window, Some(window.scale_factor() as f32), None, Some(8192));
         let renderer = EguiSoftwareRender::new(ColorFieldOrder::Bgra);
         if self.app.is_none() {
-            let s: app::Settings = socle::settings::load("Memoire");
+            let s: app::Settings = socle::settings::load(app::nom_reglages());
             let px = self.proxy.clone();
             let wake: app::Wake = std::sync::Arc::new(move |j| {
                 let _ = px.send_event(UserEvent::Job(j));
@@ -330,7 +378,7 @@ impl ApplicationHandler<UserEvent> for Runner {
             // comme Win+V : l'historique se ferme quand on clique ailleurs
             WindowEvent::Focused(false) => {
                 let editing = self.app.as_ref().is_some_and(|a| a.editing());
-                let pinned = self.app.as_ref().is_some_and(|a| a.on_top);
+                let pinned = self.app.as_ref().is_some_and(|a| a.garde_ouverte());
                 if self.visible && !editing && !pinned && !self.dragging && !socle::testmode::enabled() && self.shown_at.elapsed().as_millis() > 300 {
                     self.hide();
                     self.hidden_at = Instant::now();
@@ -494,7 +542,7 @@ fn main() {
     socle::crash::install("Memoire", env!("CARGO_PKG_VERSION"));
     let args: Vec<String> = std::env::args().skip(1).collect();
     // avant tout texte affiché, y compris par les commandes sans fenêtre
-    let settings: app::Settings = socle::settings::load("Memoire");
+    let settings: app::Settings = socle::settings::load(app::nom_reglages());
     socle::i18n::init(&[("en", include_str!("../lang/en.txt"))], &settings.langue);
     // Pour Bilan : statistiques de la semaine, sans contenu, en lecture seule
     if args.iter().any(|a| a == "--stats-semaine") {
@@ -547,7 +595,7 @@ fn main() {
     ctx.set_request_repaint_callback(move |info| {
         let _ = p2.send_event(UserEvent::RepaintAt(Instant::now() + info.delay));
     });
-    let mut runner = Runner { ctx, gfx: None, app: None, next_repaint: None, proxy, visible: false, shown_at: Instant::now(), capturing: false, start_hidden, hidden_at: Instant::now() - std::time::Duration::from_secs(5), dragging: false };
+    let mut runner = Runner { ctx, gfx: None, app: None, next_repaint: None, proxy, visible: false, shown_at: Instant::now(), capturing: false, start_hidden, hidden_at: Instant::now() - std::time::Duration::from_secs(5), dragging: false, trace_fait: false, cree_a: Instant::now() };
     let _ = event_loop.run_app(&mut runner);
 }
 

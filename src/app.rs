@@ -1,14 +1,19 @@
-//! Interface : fenêtre d'historique (recherche floue, aperçu, épingles) et éditeur de capture.
+//! Interface : fenêtre d'historique (fil du jour en cartes, recherche floue, aperçu en grand,
+//! épingles) et éditeur de capture. Le dessin du fil est dans `app/fil.rs`.
+
+mod fil;
 
 use crate::annotate::{self, Mark, Tool};
 use crate::capture::Shot;
+use crate::cartes::{self, Genre};
+use chrono::NaiveDate;
 use crate::clip::{self, Data};
 use crate::store::{self, Entry, Kind, Store};
 use crate::{secrets, transform};
-use egui::{Color32, FontId, Key, Modifiers, Rect, Sense, Stroke, Vec2, pos2, vec2};
+use egui::{Color32, Key, Modifiers, Rect, Sense, Stroke, Vec2, pos2, vec2};
 use serde::{Deserialize, Serialize};
 use socle::icons::{self, Icon, Look};
-use socle::theme::{self, Palette, taille};
+use socle::theme::{self, Habillage, Palette, taille};
 use socle::tr;
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -36,6 +41,8 @@ pub struct Settings {
     pub fermer_apres_copie: bool,
     /// « fr », « en », ou vide = langue de Windows
     pub langue: String,
+    /// fond (uni par défaut), accent, animations
+    pub apparence: socle::theme::Apparence,
 }
 
 impl Default for Settings {
@@ -56,6 +63,7 @@ impl Default for Settings {
             dossier_captures: None,
             fermer_apres_copie: false,
             langue: String::new(),
+            apparence: Default::default(),
         }
     }
 }
@@ -95,6 +103,11 @@ struct Editor {
     tex: egui::TextureHandle,
 }
 
+/// Nom des réglages (`%APPDATA%\<nom>`) : jamais ceux de l'utilisateur en mode test.
+pub fn nom_reglages() -> &'static str {
+    if socle::testmode::enabled() { "MemoireTest" } else { "Memoire" }
+}
+
 const PRIVATE: [&str; 8] = ["inprivate", "navigation privée", "private browsing", "incognito", "(private)", "fenêtre privée", "mode privé", "private window"];
 fn filters() -> [&'static str; 6] {
     [tr!("Tout"), tr!("Texte"), tr!("Liens"), tr!("Images"), tr!("Fichiers"), tr!("Épinglés")]
@@ -117,7 +130,29 @@ pub fn is_link(t: &str) -> bool {
 }
 
 pub struct App {
+    /// couleurs de l'image en cours (verre translucide sur un fond d'image)
     pub pal: Palette,
+    /// mêmes couleurs, opaques : fenêtres flottantes (aperçu, palette, Apparence)
+    opaque: Palette,
+    pub hab: Habillage,
+    hab_vu: Option<(Palette, Color32)>,
+    /// jour affiché (`None` = aujourd'hui, suit minuit)
+    jour_vu: Option<NaiveDate>,
+    /// jours qui ont des entrées (récents d'abord) et leur nombre, avec (génération, aujourd'hui)
+    jours: Vec<(NaiveDate, usize)>,
+    jours_cle: (u64, NaiveDate),
+    /// pour chaque résultat : genre, hauteur de carte, jour, position dans `store.entries`
+    infos: Vec<(Genre, f32, NaiveDate, usize)>,
+    /// sections (jour, début, fin) dans `results`
+    sections: Vec<(NaiveDate, usize, usize)>,
+    /// nombre d'entrées par filtre dans la portée affichée (jour ou recherche)
+    comptes: [usize; 6],
+    /// aperçu en grand de l'entrée choisie
+    detail: bool,
+    /// fenêtre « Apparence » ouverte
+    apparence: bool,
+    /// scène de test (`MEMOIRE_SCENE`, mode test seulement) déjà appliquée
+    scene: bool,
     pub s: Settings,
     saver: socle::settings::Saver,
     pub store: Option<Store>,
@@ -127,7 +162,7 @@ pub struct App {
     index_gen: u64,
     query: String,
     results: Vec<u64>,
-    results_key: (String, usize, u64),
+    results_key: (String, usize, u64, NaiveDate, NaiveDate),
     sel: usize,
     /// multi-sélection (Ctrl+clic, Maj+clic), dans l'ordre du clic
     multi: Vec<u64>,
@@ -161,10 +196,14 @@ fn now() -> i64 {
 
 impl App {
     pub fn new(ctx: &egui::Context, s: Settings, dir: PathBuf, wake: Wake) -> Self {
-        theme::install_fonts(ctx);
+        theme::install_fonts_with(ctx, theme::FontOptions { bold: true, ..Default::default() });
+        theme::install_display(ctx);
         let dark = s.sombre.unwrap_or_else(|| theme::system_dark(ctx));
-        let pal = theme::palette(dark);
-        theme::apply(ctx, &pal);
+        let mut hab = Habillage::new(ctx, theme::identite::MEMOIRE, s.apparence.clone(), dark);
+        if socle::testmode::enabled() {
+            hab.set_dossier_cache("MemoireTest");
+        }
+        let pal = *hab.palette();
         let mut toasts = socle::ui::Toasts::default();
         let store = match Store::open(&dir) {
             Ok(mut st) => {
@@ -180,8 +219,21 @@ impl App {
         let dir2 = dir.clone();
         // fichiers temporaires des glisser-déposer de la session précédente
         let _ = std::fs::remove_dir_all(dir.join("glisser"));
-        let a = App {
+        let auj = chrono::Local::now().date_naive();
+        let mut a = App {
             pal,
+            opaque: pal,
+            hab,
+            hab_vu: None,
+            jour_vu: None,
+            jours: Vec::new(),
+            jours_cle: (u64::MAX, auj),
+            infos: Vec::new(),
+            sections: Vec::new(),
+            comptes: [0; 6],
+            detail: false,
+            apparence: false,
+            scene: false,
             s,
             saver: socle::settings::Saver::debounced(std::time::Duration::from_millis(300), std::time::Duration::from_secs(2)),
             store,
@@ -191,7 +243,7 @@ impl App {
             index_gen: 0,
             query: String::new(),
             results: Vec::new(),
-            results_key: (String::new(), usize::MAX, 0),
+            results_key: (String::new(), usize::MAX, 0, auj, auj),
             sel: 0,
             multi: Vec::new(),
             on_top: false,
@@ -215,6 +267,7 @@ impl App {
             scroll_to_sel: false,
             out: Out::default(),
         };
+        a.couleurs(ctx);
         // images dont le texte n'a pas encore été lu (app fermée pendant l'OCR)
         if a.s.ocr {
             if let Some(st) = &a.store {
@@ -231,7 +284,7 @@ impl App {
     }
 
     pub fn save_settings(&mut self) {
-        let _ = self.saver.flush("Memoire", &self.s);
+        let _ = self.saver.flush(nom_reglages(), &self.s);
     }
 
     /// La fenêtre vient d'être (ré)affichée pour l'historique.
@@ -243,6 +296,42 @@ impl App {
         self.revealed.clear();
         self.focus_search = true;
         self.scroll_to_sel = true;
+        self.jour_vu = None;
+        self.detail = false;
+        self.apparence = false;
+    }
+
+    /// La fenêtre ne se cache pas en perdant le focus (premier plan, ou Apparence ouverte :
+    /// on va chercher une image dans l'explorateur pour la glisser).
+    pub fn garde_ouverte(&self) -> bool {
+        self.on_top || self.apparence
+    }
+
+    /// Couleurs de Mémoire à partir de celles de l'habillage : sombre chaud (brun nuit) au lieu
+    /// du bleu nuit du socle, crème en clair ; verre translucide sur un fond d'image.
+    fn couleurs(&mut self, ctx: &egui::Context) {
+        let hp = *self.hab.palette();
+        let vu = ctx.global_style().visuals.window_fill;
+        if self.hab_vu.is_some_and(|(p, w)| p == hp && w == vu) {
+            return;
+        }
+        let sombre = self.hab.sombre();
+        let mut o = theme::palette(sombre);
+        o.accent = hp.accent;
+        o.on_accent = hp.on_accent;
+        if sombre {
+            o = chaud(o);
+        }
+        o.sel_bg = theme::blend(o.surface, o.accent, if sombre { 0.30 } else { 0.22 });
+        self.opaque = o;
+        self.pal = if self.hab.avec_image() { hp } else { o };
+        theme::apply(ctx, &o);
+        // curseur fixe : un curseur qui clignote redessine la fenêtre deux fois par seconde
+        ctx.all_styles_mut(|s| s.visuals.text_cursor.blink = false);
+        if self.hab.avec_image() {
+            ctx.all_styles_mut(|s| s.visuals.panel_fill = Color32::TRANSPARENT);
+        }
+        self.hab_vu = Some((hp, ctx.global_style().visuals.window_fill));
     }
 
     pub fn editing(&self) -> bool {
@@ -358,6 +447,11 @@ impl App {
 
     fn refresh(&mut self) {
         let Some(st) = &self.store else { return };
+        let auj = chrono::Local::now().date_naive();
+        if self.jours_cle != (st.generation, auj) {
+            self.jours = cartes::jours(&st.entries);
+            self.jours_cle = (st.generation, auj);
+        }
         if self.index_gen != st.generation {
             self.index_gen = st.generation;
             let mut idx = socle::fuzzy::Index::new();
@@ -370,12 +464,13 @@ impl App {
             }
             self.index = idx;
         }
-        let key = (self.query.clone(), self.filter, st.generation);
+        let jour = self.jour_vu.unwrap_or(auj);
+        let key = (self.query.clone(), self.filter, st.generation, jour, auj);
         if key == self.results_key {
             return;
         }
         let was = self.results.get(self.sel).copied();
-        let keep = |e: &Entry| match self.filter {
+        let garde = |f: usize, e: &Entry| match f {
             1 => e.kind == Kind::Text,
             2 => e.kind == Kind::Text && !e.secret && is_link(&e.text),
             3 => e.kind == Kind::Image,
@@ -383,14 +478,52 @@ impl App {
             5 => e.pinned,
             _ => true,
         };
-        self.results = if self.query.trim().is_empty() {
-            st.entries.iter().filter(|e| keep(e)).map(|e| e.id).collect()
+        // portée : la recherche porte sur tout l'historique, sinon le jour affiché ;
+        // « Épinglés » montre toutes les épingles, quel que soit leur jour
+        let cherche = !self.query.trim().is_empty();
+        let portee: Vec<usize> = if cherche {
+            // positions dans `entries` (l'index suit leur ordre à cette génération)
+            self.index.search(&self.query, self.index_ids.len()).into_iter().map(|h| h.index).filter(|&i| i < st.entries.len()).collect()
         } else {
-            // le filtre passe avant la coupe : sinon 500 textes peuvent cacher toutes les images trouvées
-            let max = if self.filter == 0 { 500 } else { self.index_ids.len() };
-            self.index.search(&self.query, max).into_iter().filter_map(|h| self.index_ids.get(h.index).copied()).filter(|id| st.get(*id).is_some_and(keep)).take(500).collect()
+            let (a, b) = (cartes::debut(jour), jour.succ_opt().map_or(i64::MAX, cartes::debut));
+            (0..st.entries.len()).filter(|&i| (a..b).contains(&st.entries[i].t)).collect()
         };
-        if self.results_key.0 != self.query || self.results_key.1 != self.filter {
+        let mut comptes = [0usize; 6];
+        for &i in &portee {
+            for (f, c) in comptes.iter_mut().enumerate() {
+                *c += garde(f, &st.entries[i]) as usize;
+            }
+        }
+        let tous_epingles = !cherche && self.filter == 5;
+        if !cherche {
+            comptes[5] = st.entries.iter().filter(|e| e.pinned).count();
+        }
+        let choisis: Vec<usize> = if tous_epingles {
+            (0..st.entries.len()).filter(|&i| st.entries[i].pinned).collect()
+        } else {
+            portee.into_iter().filter(|&i| garde(self.filter, &st.entries[i])).take(if cherche { 500 } else { usize::MAX }).collect()
+        };
+        // regroupés par jour (récents d'abord) ; dans un jour, l'ordre de la recherche est gardé
+        let mut v: Vec<(NaiveDate, usize)> = choisis.into_iter().map(|i| (cartes::jour(st.entries[i].t), i)).collect();
+        v.sort_by(|a, b| b.0.cmp(&a.0));
+        self.results = v.iter().map(|&(_, i)| st.entries[i].id).collect();
+        self.infos = v
+            .iter()
+            .map(|&(d, i)| {
+                let e = &st.entries[i];
+                let g = cartes::genre(e);
+                (g, cartes::hauteur(g, e), d, i)
+            })
+            .collect();
+        self.sections.clear();
+        for (k, &(d, _)) in v.iter().enumerate() {
+            match self.sections.last_mut() {
+                Some(s) if s.0 == d => s.2 = k + 1,
+                _ => self.sections.push((d, k, k + 1)),
+            }
+        }
+        self.comptes = comptes;
+        if self.results_key.0 != self.query || self.results_key.1 != self.filter || self.results_key.3 != jour {
             self.sel = 0;
             self.multi.clear();
             self.scroll_to_sel = true;
@@ -401,6 +534,18 @@ impl App {
         }
         self.sel = self.sel.min(self.results.len().saturating_sub(1));
         self.results_key = key;
+    }
+
+    /// Jour précédent (`plus_ancien`) ou suivant qui a des entrées ; après le plus récent : aujourd'hui.
+    fn changer_jour(&mut self, plus_ancien: bool) {
+        let auj = chrono::Local::now().date_naive();
+        let cur = self.jour_vu.unwrap_or(auj);
+        let cible = if plus_ancien { self.jours.iter().map(|d| d.0).find(|d| *d < cur) } else { self.jours.iter().rev().map(|d| d.0).find(|d| *d > cur) };
+        match cible {
+            Some(d) => self.jour_vu = (d != auj).then_some(d),
+            None if !plus_ancien => self.jour_vu = None,
+            None => {}
+        }
     }
 
     fn selected(&self) -> Option<&Entry> {
@@ -517,6 +662,18 @@ impl App {
         }
     }
 
+    /// Annoter une image de l'historique : elle s'ouvre dans l'éditeur de capture.
+    fn annoter(&mut self, id: u64) {
+        let Some(st) = self.store.as_ref() else { return };
+        match st.load_image(id) {
+            Ok((rgba, w, h)) => {
+                self.detail = false;
+                self.open_editor(Shot { rgba, w, h });
+            }
+            Err(m) => self.toast(m, true),
+        }
+    }
+
     /// Fichier lié à l'entrée : capture enregistrée, premier fichier copié.
     fn file_of(e: &Entry) -> Option<PathBuf> {
         match e.kind {
@@ -537,6 +694,11 @@ impl App {
             Command::new("reveler", tr!("Révéler le secret")).group(tr!("Entrée")).keys("Ctrl+R").icon(Icon::Eye).enabled(e.is_some_and(|e| e.secret)),
             Command::new("ocr", tr!("Copier le texte de l'image")).group(tr!("Entrée")).keys("Ctrl+Maj+C").icon(Icon::TextFile).enabled(e.is_some_and(|e| e.kind == Kind::Image && !e.text.trim().is_empty())),
             Command::new("explorer", tr!("Afficher dans l'explorateur")).group(tr!("Entrée")).keys("Ctrl+E").icon(Icon::Folder).enabled(e.is_some_and(|e| Self::file_of(e).is_some())),
+            Command::new("agrandir", tr!("Ouvrir l'entrée en grand")).group(tr!("Entrée")).keys(tr!("Espace")).icon(Icon::Fullscreen).enabled(e.is_some()),
+            Command::new("annoter", tr!("Annoter l'image")).group(tr!("Entrée")).icon(Icon::Edit).enabled(e.is_some_and(|e| e.kind == Kind::Image)),
+            Command::new("jour_avant", tr!("Jour précédent")).group(tr!("Jours")).keys("Alt+←").icon(Icon::ChevronLeft),
+            Command::new("jour_apres", tr!("Jour suivant")).group(tr!("Jours")).keys("Alt+→").icon(Icon::ChevronRight),
+            Command::new("aujourdhui", tr!("Revenir à aujourd'hui")).group(tr!("Jours")).icon(Icon::Clock),
             Command::new("premier_plan", if self.on_top { tr!("Ne plus garder au premier plan") } else { tr!("Garder la fenêtre au premier plan") }).group(tr!("Fenêtre")).keys("Ctrl+T").icon(Icon::Pin),
             Command::new("fermer_copie", if self.s.fermer_apres_copie { tr!("Garder la fenêtre ouverte après une copie") } else { tr!("Fermer la fenêtre après une copie") }).group(tr!("Mémoire")).icon(Icon::Settings),
             Command::new("capture", tr!("Nouvelle capture")).group(tr!("Capture")).keys(self.s.raccourci_capture.clone()).icon(Icon::Camera),
@@ -550,12 +712,31 @@ impl App {
             v.push(Command::new(format!("tf:{t:?}"), tr!("Copier en : {t}", t = t.label())).group(tr!("Coller transformé")).icon(Icon::Convert).enabled(text));
         }
         v.extend(socle::i18n::commands());
+        v.extend(self.hab.commandes());
         v
     }
 
     fn run_command(&mut self, id: &str) {
         let sel = self.selected().map(|e| e.id);
+        let ctx = self.ctx.clone();
+        match self.hab.executer(&ctx, id) {
+            Some(socle::theme::Retour::OuvrirApparence) => {
+                self.apparence = true;
+                return;
+            }
+            Some(socle::theme::Retour::Fait) => return,
+            None => {}
+        }
         match id {
+            "agrandir" => self.detail = sel.is_some() && !self.detail,
+            "annoter" => {
+                if let Some(i) = sel {
+                    self.annoter(i)
+                }
+            }
+            "jour_avant" => self.changer_jour(true),
+            "jour_apres" => self.changer_jour(false),
+            "aujourdhui" => self.jour_vu = None,
             "copier" => {
                 let ids = self.targets();
                 if !ids.is_empty() {
@@ -614,14 +795,15 @@ impl App {
                 self.toast(if self.paused { tr!("Enregistrement en pause") } else { tr!("Enregistrement repris") }, false);
             }
             "theme" => {
-                self.s.sombre = Some(!self.pal.dark);
-                self.pal = theme::palette(!self.pal.dark);
-                theme::apply(&self.ctx, &self.pal);
+                let sombre = !self.hab.sombre();
+                self.s.sombre = Some(sombre);
+                self.hab.set_sombre(&ctx, sombre);
+                self.couleurs(&ctx);
                 self.saver.touch();
             }
             "reglages" => {
-                let _ = socle::settings::save("Memoire", &self.s);
-                let p = socle::settings::path("Memoire");
+                let _ = socle::settings::save(nom_reglages(), &self.s);
+                let p = socle::settings::path(nom_reglages());
                 let _ = std::process::Command::new("explorer.exe").arg(p).spawn();
             }
             "demarrage" => {
@@ -650,7 +832,27 @@ impl App {
 
     pub fn frame(&mut self, ui: &mut egui::Ui) {
         let ctx = &ui.ctx().clone();
-        if let Some(d) = self.saver.tick("Memoire", &self.s) {
+        self.hab.debut(ctx);
+        self.couleurs(ctx);
+        if !self.scene && socle::testmode::enabled() {
+            // captures de test : « detail », « apparence », « q=<recherche> », « jour-1 »
+            self.scene = true;
+            match std::env::var("MEMOIRE_SCENE").unwrap_or_default().as_str() {
+                "detail" => self.detail = true,
+                "apparence" => self.apparence = true,
+                "jour-1" => {
+                    self.refresh();
+                    self.changer_jour(true)
+                }
+                q if q.starts_with("q=") => self.query = q[2..].to_string(),
+                _ => {}
+            }
+        }
+        if self.hab.modifie() {
+            self.s.apparence = self.hab.apparence.clone();
+            self.saver.touch();
+        }
+        if let Some(d) = self.saver.tick(nom_reglages(), &self.s) {
             ctx.request_repaint_after(d);
         }
         if let Some(e) = self.saver.take_error() {
@@ -660,356 +862,6 @@ impl App {
             self.draw_editor(ui);
         } else {
             self.draw_history(ui);
-        }
-    }
-
-    fn draw_history(&mut self, root: &mut egui::Ui) {
-        let ctx = &root.ctx().clone();
-        self.refresh();
-        let cmds = self.commands();
-        if self.palette.handle_shortcut(ctx) {
-            self.focus_search = false;
-        }
-        if let Some(id) = self.palette.show(ctx, &self.pal, &cmds) {
-            self.run_command(&id);
-            self.focus_search = true;
-        }
-        socle::ui::help_window(ctx, &self.pal, &mut self.help, &cmds);
-        let modal = self.palette.is_open() || self.help;
-        if !modal {
-            self.keys(ctx);
-        }
-        let pal = self.pal.clone();
-        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(pal.bg).inner_margin(10)).show(root, |ui| {
-            ui.horizontal(|ui| {
-                let w = (ui.available_width() - 400.0).max(200.0);
-                let r = socle::ui::search_field(ui, &pal, egui::Id::unique("recherche"), &mut self.query, tr!("Chercher dans l'historique (texte et images)…"), w);
-                if self.focus_search && !modal {
-                    r.request_focus();
-                    self.focus_search = false;
-                }
-                ui.add_space(8.0);
-                socle::ui::segmented(ui, &pal, &mut self.filter, &filters().map(|f| (None, f)));
-            });
-            ui.add_space(8.0);
-            let avail = ui.available_size();
-            let list_w = (avail.x * 0.45).clamp(260.0, 520.0);
-            ui.horizontal_top(|ui| {
-                ui.allocate_ui_with_layout(vec2(list_w, avail.y - 26.0), egui::Layout::top_down(egui::Align::Min), |ui| self.draw_list(ui));
-                ui.add_space(10.0);
-                ui.allocate_ui_with_layout(vec2(ui.available_width(), avail.y - 26.0), egui::Layout::top_down(egui::Align::Min), |ui| self.draw_preview(ui));
-            });
-            ui.horizontal(|ui| {
-                let n = self.store.as_ref().map_or(0, |s| s.entries.len());
-                let mut msg = tr!("{n} entrée|{n} entrées", n = n);
-                if self.multi.len() > 1 {
-                    msg = msg + "  ·  " + &tr!("{n} sélectionnée|{n} sélectionnées", n = self.multi.len());
-                }
-                if self.paused {
-                    msg = msg + "  ·  " + tr!("EN PAUSE");
-                }
-                msg = msg + "  ·  " + tr!("Entrée copier  ·  glisser vers une app  ·  Ctrl+K commandes  ·  F1 aide");
-                ui.label(egui::RichText::new(msg).size(taille::ETAT).color(pal.muted));
-                self.toasts.ui(ui, &pal);
-            });
-        });
-    }
-
-    fn keys(&mut self, ctx: &egui::Context) {
-        let n = self.results.len();
-        // Suppr appartient au champ de recherche tant qu'il contient du texte
-        let can_del = self.query.is_empty();
-        let (down, up, enter, esc, del, pgd, pgu) = ctx.input_mut(|i| {
-            (
-                i.consume_key(Modifiers::NONE, Key::ArrowDown),
-                i.consume_key(Modifiers::NONE, Key::ArrowUp),
-                i.consume_key(Modifiers::NONE, Key::Enter),
-                i.consume_key(Modifiers::NONE, Key::Escape),
-                can_del && i.consume_key(Modifiers::NONE, Key::Delete),
-                i.consume_key(Modifiers::NONE, Key::PageDown),
-                i.consume_key(Modifiers::NONE, Key::PageUp),
-            )
-        });
-        if down && self.sel + 1 < n {
-            self.sel += 1;
-            self.scroll_to_sel = true;
-        }
-        if up && self.sel > 0 {
-            self.sel -= 1;
-            self.scroll_to_sel = true;
-        }
-        if pgd {
-            self.sel = (self.sel + 10).min(n.saturating_sub(1));
-            self.scroll_to_sel = true;
-        }
-        if pgu {
-            self.sel = self.sel.saturating_sub(10);
-            self.scroll_to_sel = true;
-        }
-        if enter {
-            self.run_command("copier");
-        }
-        if esc {
-            if self.multi.is_empty() { self.out.hide = true } else { self.multi.clear() }
-        }
-        // Alt+1…9 : copier la n-ième entrée affichée
-        let nums = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9];
-        if let Some(k) = nums.iter().position(|k| ctx.input_mut(|i| i.consume_key(Modifiers::ALT, *k))) {
-            if let Some(&id) = self.results.get(k) {
-                self.sel = k;
-                self.multi.clear();
-                self.copy_entry(id, None);
-            }
-        }
-        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::C)) {
-            self.run_command("ocr");
-        }
-        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::E)) {
-            self.run_command("explorer");
-        }
-        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::T)) {
-            self.run_command("premier_plan");
-        }
-        if del {
-            self.run_command("supprimer");
-        }
-        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::P)) {
-            self.run_command("epingler");
-        }
-        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::R)) {
-            self.run_command("reveler");
-        }
-        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F1)) {
-            self.help = true;
-        }
-    }
-
-    fn draw_list(&mut self, ui: &mut egui::Ui) {
-        let pal = self.pal.clone();
-        if self.store.is_none() {
-            return;
-        }
-        let row_h = 46.0;
-        let mut click = None;
-        let mut dbl = None;
-        let mut drag = None;
-        let mods = ui.input(|i| i.modifiers);
-        self.rows.clear();
-        let mut sa = egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt("liste");
-        if self.scroll_to_sel {
-            let vis = ui.available_height();
-            let y = self.sel as f32 * row_h;
-            let cur = ui.ctx().data(|d| d.get_temp::<f32>(egui::Id::unique("liste_off"))).unwrap_or(0.0);
-            let off = if y < cur { y } else if y + row_h > cur + vis { y + row_h - vis } else { cur };
-            sa = sa.vertical_scroll_offset(off);
-            self.scroll_to_sel = false;
-        }
-        let out = sa.show_rows(ui, row_h, self.results.len(), |ui, range| {
-            for i in range {
-                let Some(e) = self.store.as_ref().and_then(|st| st.get(self.results[i])).cloned() else { continue };
-                let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click_and_drag());
-                let p = ui.painter();
-                if i == self.sel || self.multi.contains(&e.id) {
-                    p.rect_filled(rect, 8, pal.sel_bg);
-                } else if r.hovered() {
-                    p.rect_filled(rect, 8, pal.hover_bg);
-                }
-                let icon = match e.kind {
-                    _ if e.secret => Icon::Eye,
-                    Kind::Text => Icon::TextFile,
-                    Kind::Image => Icon::Image,
-                    Kind::Files => Icon::Folder,
-                };
-                let slot = Rect::from_center_size(pos2(rect.left() + 18.0, rect.center().y), vec2(30.0, 30.0));
-                let thumb = if e.kind == Kind::Image {
-                    if !self.thumbs.contains_key(&e.id) {
-                        self.thumbs.insert(e.id, None);
-                        let _ = self.thumb_tx.send(e.id);
-                    }
-                    self.thumbs.get(&e.id).cloned().flatten()
-                } else {
-                    None
-                };
-                match &thumb {
-                    Some(t) => {
-                        let s = t.size_vec2();
-                        let k = (slot.width() / s.x).min(slot.height() / s.y);
-                        p.image(t.id(), Rect::from_center_size(slot.center(), s * k), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-                    }
-                    None => icons::paint(p, slot.shrink(6.0), icon, pal.muted),
-                }
-                // aperçu agrandi au survol, instantané (miniature déjà chargée pour les lignes visibles)
-                if let (Some(t), true) = (&thumb, r.hovered()) {
-                    let s = t.size_vec2();
-                    let k = (360.0 / s.x).min(360.0 / s.y).min(1.0);
-                    let at = pos2(rect.right() + 8.0, rect.top());
-                    egui::Area::new(egui::Id::unique(("survol", e.id))).order(egui::Order::Tooltip).fixed_pos(at).fade_in(false).interactable(false).show(ui.ctx(), |ui| {
-                        egui::Frame::popup(ui.style()).inner_margin(4).show(ui, |ui| {
-                            ui.image((t.id(), s * k));
-                        });
-                    });
-                }
-                // texte long : aperçu au survol, instantané
-                let long = e.kind != Kind::Image && (!e.secret || self.revealed.contains(&e.id)) && (e.text.len() > 70 || e.text.trim().contains('\n'));
-                if long && r.hovered() && !r.dragged() {
-                    let at = pos2(rect.right() + 8.0, rect.top());
-                    let shown: String = e.text.chars().take(1500).collect();
-                    egui::Area::new(egui::Id::unique(("survol_texte", e.id))).order(egui::Order::Tooltip).fixed_pos(at).fade_in(false).interactable(false).show(ui.ctx(), |ui| {
-                        egui::Frame::popup(ui.style()).inner_margin(8).show(ui, |ui| {
-                            ui.set_max_width(420.0);
-                            ui.add(egui::Label::new(egui::RichText::new(shown).monospace().size(12.0)).wrap_mode(egui::TextWrapMode::Wrap));
-                        });
-                    });
-                }
-                if r.drag_started() {
-                    drag = Some(e.id);
-                }
-                if i < 9 {
-                    let n = Rect::from_min_size(pos2(rect.right() - 34.0, rect.top() + 4.0), vec2(14.0, 14.0));
-                    socle::ui::paint_text_left(ui, n, n.left(), &format!("{}", i + 1), FontId::proportional(taille::META), pal.muted.gamma_multiply(0.7), 14.0);
-                }
-                self.rows.push(rect);
-                let title = match e.kind {
-                    _ if e.secret && !self.revealed.contains(&e.id) => format!("••••••••••••  {}", tr!("(secret masqué)")),
-                    Kind::Image if e.text.trim().is_empty() => tr!("Image {w} × {h}", w = e.w, h = e.h),
-                    Kind::Image => tr!("Image : {t}", t = one_line(&e.text)),
-                    _ => one_line(&e.text),
-                };
-                let tw = rect.width() - 64.0;
-                let font = FontId::proportional(taille::TEXTE);
-                let g = if self.query.is_empty() || e.secret { socle::ui::trunc(ui, &title, font, pal.text, tw) } else { socle::ui::highlighted(ui, &title, &self.query, font, pal.text, pal.accent, tw) };
-                ui.painter().galley(pos2(rect.left() + 36.0, rect.top() + 6.0), g, pal.text);
-                let meta = format!("{}  ·  {}", socle::ui::ago((now() - e.t) as f32), src_label(&e.src));
-                socle::ui::paint_text_left(ui, Rect::from_min_max(pos2(rect.left(), rect.top() + 26.0), rect.max), rect.left() + 36.0, &meta, FontId::proportional(taille::META), pal.muted, tw);
-                if e.pinned {
-                    icons::paint(ui.painter(), Rect::from_center_size(pos2(rect.right() - 16.0, rect.center().y), vec2(16.0, 16.0)), Icon::Pin, pal.accent);
-                }
-                if r.clicked() {
-                    click = Some(i);
-                }
-                if r.double_clicked() {
-                    dbl = Some(i);
-                }
-            }
-        });
-        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("liste_off"), out.state.clamped_offset().y));
-        if let Some(i) = click {
-            let id = self.results[i];
-            if mods.command {
-                if self.multi.is_empty() {
-                    if let Some(&cur) = self.results.get(self.sel) {
-                        self.multi.push(cur);
-                    }
-                }
-                if let Some(k) = self.multi.iter().position(|x| *x == id) {
-                    self.multi.remove(k);
-                } else {
-                    self.multi.push(id);
-                }
-            } else if mods.shift {
-                let (a, b) = (self.sel.min(i), self.sel.max(i));
-                self.multi = self.results[a..=b].to_vec();
-            } else {
-                self.multi.clear();
-            }
-            self.sel = i;
-        }
-        if let Some(id) = drag {
-            let ids = if self.multi.contains(&id) { self.multi.clone() } else { vec![id] };
-            self.start_drag(&ids);
-        }
-        if let Some(i) = dbl {
-            self.sel = i;
-            self.run_command("copier");
-        }
-        if self.results.is_empty() {
-            ui.label(egui::RichText::new(if self.query.is_empty() { tr!("Rien encore : copiez quelque chose.") } else { tr!("Aucun résultat.") }).color(pal.muted));
-        }
-    }
-
-    fn draw_preview(&mut self, ui: &mut egui::Ui) {
-        let pal = self.pal.clone();
-        let Some(e) = self.selected().cloned() else { return };
-        let rect = ui.available_rect_before_wrap();
-        ui.painter().rect_filled(rect, 12, pal.surface);
-        let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink(12.0)).layout(egui::Layout::top_down(egui::Align::Min)));
-        ui.horizontal(|ui| {
-            let look = Look::tool(&pal);
-            if icons::button(ui, Icon::Copy, 32.0, look, if self.multi.len() > 1 { tr!("Copier la sélection (Entrée)") } else { tr!("Copier (Entrée)") }).clicked() {
-                self.run_command("copier");
-            }
-            if icons::button(ui, Icon::Pin, 32.0, if e.pinned { Look::active(&pal) } else { look }, tr!("Épingler (Ctrl+P)")).clicked() {
-                self.run_command("epingler");
-            }
-            if e.secret && icons::button(ui, Icon::Eye, 32.0, look, tr!("Révéler (Ctrl+R)")).clicked() {
-                self.run_command("reveler");
-            }
-            if e.kind == Kind::Image && !e.text.trim().is_empty() && icons::button(ui, Icon::TextFile, 32.0, look, tr!("Copier le texte de l'image (Ctrl+Maj+C)")).clicked() {
-                self.run_command("ocr");
-            }
-            if Self::file_of(&e).is_some() && icons::button(ui, Icon::Folder, 32.0, look, tr!("Afficher dans l'explorateur (Ctrl+E)")).clicked() {
-                self.run_command("explorer");
-            }
-            if icons::button(ui, Icon::Pin, 32.0, if self.on_top { Look::active(&pal) } else { look }, tr!("Garder au premier plan (Ctrl+T)")).clicked() {
-                self.run_command("premier_plan");
-            }
-            if e.kind == Kind::Text && !e.secret {
-                ui.menu_button(tr!("Copier en…"), |ui| {
-                    for t in transform::Transform::ALL {
-                        if ui.button(t.label()).clicked() {
-                            self.copy_entry(e.id, Some(t));
-                            ui.close();
-                        }
-                    }
-                });
-            }
-            if icons::button(ui, Icon::Trash, 32.0, look, tr!("Supprimer (Suppr)")).clicked() {
-                self.run_command("supprimer");
-            }
-        });
-        let when = chrono::DateTime::from_timestamp(e.created, 0).map(|d| d.with_timezone(&chrono::Local).format(tr!("%d/%m/%Y %H:%M")).to_string()).unwrap_or_default();
-        ui.label(egui::RichText::new(format!("{when}  ·  {}  ·  {}", src_label(&e.src), human(e.size))).size(taille::META).color(pal.muted));
-        ui.add_space(6.0);
-        match e.kind {
-            Kind::Image => {
-                if self.preview.as_ref().is_none_or(|p| p.0 != e.id) && self.preview_wanted != e.id {
-                    self.preview_wanted = e.id;
-                    self.preview = None;
-                    let (dir, wake, id) = (self.dir.clone(), self.wake.clone(), e.id);
-                    std::thread::spawn(move || {
-                        if let Ok(st) = crate::store::ImageReader::new(&dir) {
-                            if let Ok((rgba, w, h)) = st.load(id) {
-                                wake(Job::Preview(id, rgba, w, h));
-                            }
-                        }
-                    });
-                }
-                let avail = ui.available_size() - vec2(0.0, if e.text.is_empty() { 0.0 } else { 110.0 });
-                if let Some((_, tex)) = self.preview.as_ref().filter(|p| p.0 == e.id) {
-                    let s = tex.size_vec2();
-                    let k = (avail.x / s.x).min(avail.y / s.y).min(1.0);
-                    ui.image((tex.id(), s * k));
-                } else {
-                    ui.allocate_space(vec2(avail.x, avail.y.min(200.0)));
-                }
-                if !e.text.is_empty() {
-                    ui.label(egui::RichText::new(tr!("TEXTE RECONNU")).size(taille::ENTETE).color(pal.muted));
-                    egui::ScrollArea::vertical().id_salt("ocr").max_height(90.0).show(&mut ui, |ui| {
-                        ui.add(egui::Label::new(egui::RichText::new(&e.text).monospace()).selectable(true));
-                    });
-                } else if !e.ocr_done && self.s.ocr {
-                    ui.label(egui::RichText::new(tr!("Lecture du texte en cours…")).color(pal.muted));
-                }
-            }
-            _ if e.secret && !self.revealed.contains(&e.id) => {
-                ui.label(egui::RichText::new(tr!("•••••••••••••••• — secret masqué. Ctrl+R ou l'œil pour l'afficher.")).color(pal.muted));
-            }
-            _ => {
-                egui::ScrollArea::both().id_salt("texte").auto_shrink([false, false]).show(&mut ui, |ui| {
-                    let shown: String = e.text.chars().take(100_000).collect();
-                    ui.add(egui::Label::new(egui::RichText::new(shown).monospace().size(13.0)).selectable(true).wrap_mode(egui::TextWrapMode::Wrap));
-                });
-            }
         }
     }
 
@@ -1136,6 +988,23 @@ impl App {
     }
 }
 
+/// Sombre de Mémoire : brun nuit chaud (maquette « Fil ») au lieu du bleu nuit du socle.
+fn chaud(mut p: Palette) -> Palette {
+    use theme::hex;
+    p.bg = hex(0x14110D);
+    p.chrome = hex(0x110E0B);
+    p.surface = hex(0x1E1914);
+    p.side = hex(0x1A1611);
+    p.code = hex(0x120F0C);
+    p.border = hex(0x3A3026);
+    p.soft = hex(0x2A231B);
+    p.text = hex(0xF3E7D3);
+    p.muted = hex(0xA89A86);
+    p.hover_bg = hex(0x2A231B);
+    p.live_bg = hex(0x2A2117);
+    p
+}
+
 /// Début d'un texte sur une ligne (une ligne de liste n'en montre jamais plus).
 pub fn one_line(t: &str) -> String {
     t.split_whitespace().take(60).collect::<Vec<_>>().join(" ").chars().take(300).collect()
@@ -1226,9 +1095,13 @@ mod tests {
             let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(980.0, 620.0))), ..Default::default() };
             ctx.run_ui(raw, |ui| a.frame(ui)).textures_delta.clear(); // pas de rendu ici
         }
-        assert_eq!(a.rows.len(), 3, "trois lignes visibles");
-        assert!(a.rows.windows(2).all(|w| w[1].top() >= w[0].bottom() - 0.5 && (w[1].left() - w[0].left()).abs() < 0.5), "lignes empilées : {:?}", a.rows);
-        assert!(a.rows.iter().all(|r| r.right() <= 980.0), "lignes dans la fenêtre");
+        // v0.4.0 : cartes en colonnes ; l'esprit du test reste : toutes visibles, aucune cachée sous une autre
+        assert_eq!(a.rows.len(), 3, "trois cartes visibles");
+        for (i, r) in a.rows.iter().enumerate() {
+            assert!(a.rows[i + 1..].iter().all(|o| !o.shrink(0.5).intersects(*r)), "cartes superposées : {:?}", a.rows);
+        }
+        assert!(a.rows.iter().all(|r| r.right() <= 980.0 && r.bottom() <= 620.0), "cartes dans la fenêtre");
+        assert_eq!(a.sections.len(), 1, "vue du jour : une seule section");
     }
 }
 
@@ -1263,6 +1136,36 @@ mod tests_v2 {
         add(&mut a, "trois");
         a.refresh();
         assert_eq!(a.selected().unwrap().id, un);
+    }
+
+    /// Vue du jour : seulement les entrées du jour, ← pour la veille, recherche dans tout
+    /// l'historique regroupée par jour, « Épinglés » sur tous les jours.
+    #[test]
+    fn jours_et_recherche() {
+        let (_ctx, mut a) = app("jours");
+        let auj = chrono::Local::now().date_naive();
+        let hier_t = cartes::debut(auj) - 3600;
+        let st = a.store.as_mut().unwrap();
+        let (vieux, _) = st.add(Entry { text: "facture hier".into(), hash: 1, t: hier_t, pinned: true, ..Default::default() });
+        let (neuf, _) = st.add(Entry { text: "facture aujourd'hui".into(), hash: 2, t: now(), ..Default::default() });
+        a.refresh();
+        assert_eq!(a.results, vec![neuf], "aujourd'hui seulement");
+        assert_eq!(a.comptes[0], 1);
+        assert_eq!(a.comptes[5], 1, "épingles comptées sur tout l'historique");
+        a.changer_jour(true);
+        a.refresh();
+        assert_eq!(a.results, vec![vieux], "la veille");
+        a.changer_jour(false);
+        a.refresh();
+        assert_eq!(a.jour_vu, None, "retour à aujourd'hui");
+        a.query = "facture".into();
+        a.refresh();
+        assert_eq!(a.results, vec![neuf, vieux], "récent d'abord");
+        assert_eq!(a.sections.len(), 2, "un groupe par jour");
+        a.query.clear();
+        a.filter = 5;
+        a.refresh();
+        assert_eq!(a.results, vec![vieux], "épingles de tous les jours");
     }
 
     #[test]
@@ -1306,5 +1209,86 @@ mod tests_v2 {
         drop(a);
         let _a = App::new(&ctx, Settings { ocr: false, ..Default::default() }, dir.clone(), wake);
         assert!(!dir.join("glisser").exists(), "fichiers temporaires nettoyés");
+    }
+}
+
+/// Journal de démonstration pour les captures et les mesures (jamais celui de l'utilisateur) :
+/// `MEMOIRE_DEMO_DIR=<dossier> cargo test --release journal_de_demo -- --ignored`.
+/// Images : fonds fournis avec Windows ; textes fictifs.
+#[cfg(test)]
+mod demo {
+    use super::*;
+
+    #[test]
+    #[ignore]
+    fn journal_de_demo() {
+        let Some(dir) = std::env::var_os("MEMOIRE_DEMO_DIR").map(PathBuf::from) else { return };
+        assert!(!dir.starts_with(socle::paths::cache_dir("Memoire")), "jamais le vrai journal");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut st = Store::open(&dir).unwrap();
+        let rd = store::ImageReader::new(&dir).unwrap();
+        let windir = std::env::var_os("WINDIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+        let mur = |d: &str, f: &str| windir.join(r"Web\Wallpaper").join(d).join(f);
+        let t0 = now();
+        let auj = cartes::debut(chrono::Local::now().date_naive());
+        // (minutes avant maintenant, texte, épinglé, secret, image, source)
+        let mut n = 0u64;
+        let mut ajoute = |st: &mut Store, min: i64, texte: &str, epingle: bool, secret: bool, image: Option<(PathBuf, &str)>, src: &str| {
+            n += 1;
+            // aujourd'hui : jamais avant minuit (sinon l'entrée glisserait à hier)
+            let t = if min < 24 * 60 { (t0 - min * 60).max(auj + 60 + n as i64) } else { t0 - min * 60 };
+            let mut e = Entry { t, created: t, src: src.into(), pinned: epingle, secret, hash: 1000 + n, ..Default::default() };
+            match image {
+                Some((p, ocr)) => {
+                    let img = socle::images::thumbnail(&p, 1600, &socle::Cancel::new()).unwrap();
+                    let (w, h) = img.dimensions();
+                    e.kind = Kind::Image;
+                    e.w = w;
+                    e.h = h;
+                    e.text = ocr.into();
+                    e.ocr_done = true;
+                    let (id, _) = st.add(e);
+                    let raw = img.into_raw();
+                    let size = rd.save(id, &raw, w, h).unwrap();
+                    rd.thumb_from(id, &raw, w, h).unwrap();
+                    st.update(id, false, |e| e.size = size);
+                }
+                None if texte.starts_with("C:\\") => {
+                    e.kind = Kind::Files;
+                    e.text = texte.into();
+                    e.size = texte.len() as u64;
+                    st.add(e);
+                }
+                None => {
+                    e.text = texte.into();
+                    e.size = texte.len() as u64;
+                    st.add(e);
+                }
+            }
+        };
+        // du plus ancien au plus récent (l'historique met le dernier ajout en tête)
+        for (j, l) in [(6, "Liste de courses : pain, café, tomates"), (5, "https://www.rust-lang.org/learn"), (4, "cargo build --release")] {
+            ajoute(&mut st, j * 1440 + 300, l, false, false, None, "notepad.exe");
+        }
+        for (k, l) in ["https://github.com/emilk/egui/releases", "npm run build", "Rendez-vous dentiste mardi 16 h 30", "{\"ville\": \"Lyon\", \"code\": 69000}", "C:\\Projets\\demo\\budget-2026.xlsx"].iter().enumerate() {
+            ajoute(&mut st, 2 * 1440 + 200 - k as i64 * 30, l, false, false, None, "firefox.exe");
+        }
+        ajoute(&mut st, 1440 + 400, "", false, false, Some((mur("ThemeB", "img25.jpg"), "")), "Capture");
+        for (k, l) in ["Merci pour ton retour, je regarde ça demain matin.", "https://doc.rust-lang.org/std/collections/struct.HashMap.html", "git checkout -b habillage", "C:\\Projets\\demo\\notes-reunion.docx", "Numéro de dossier : 2026-0412-B"].iter().enumerate() {
+            ajoute(&mut st, 1440 + 300 - k as i64 * 40, l, false, false, None, "code.exe");
+        }
+        ajoute(&mut st, 200, "12 rue des Lilas, 69000 Lyon (adresse fictive)", false, false, None, "outlook.exe");
+        ajoute(&mut st, 130, "cargo test --release --features full", false, false, None, "WindowsTerminal.exe");
+        ajoute(&mut st, 120, "https://files.community", false, false, None, "firefox.exe");
+        ajoute(&mut st, 70, "", false, false, Some((mur("ThemeC", "img30.jpg"), "")), "firefox.exe");
+        ajoute(&mut st, 60, "C:\\Projets\\demo\\rapport-trimestre.pdf\nC:\\Projets\\demo\\annexes.pdf", false, false, None, "explorer.exe");
+        ajoute(&mut st, 31, "{\"id\": 42, \"statut\": \"ok\", \"essais\": 3}", false, false, None, "code.exe");
+        ajoute(&mut st, 20, "ghp_Exemple0Fictif1Jeton2Pour3Demo4Seulement", false, true, None, "WindowsTerminal.exe");
+        ajoute(&mut st, 15, "Réunion jeudi 14 h avec l'équipe : apporter les maquettes, la liste des choix et les mesures de démarrage.", true, false, None, "teams.exe");
+        ajoute(&mut st, 12, "", false, false, Some((mur("ThemeA", "img20.jpg"), "Réunion d'équipe - ordre du jour : maquettes, choix du fond, mesures de démarrage")), "Capture");
+        ajoute(&mut st, 5, "git push origin habillage", false, false, None, "WindowsTerminal.exe");
+        ajoute(&mut st, 2, "https://doc.rust-lang.org/book/ch16-00-concurrency.html", false, false, None, "firefox.exe");
+        assert!(st.entries.len() > 20);
     }
 }
