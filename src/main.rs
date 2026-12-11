@@ -152,7 +152,7 @@ impl Runner {
         let Ok(mut buf) = gfx.surface.buffer_mut() else { return };
         // fond d'image et verre (ou couleur unie), puis egui par-dessus
         app.hab.composer(&self.ctx, &mut buf, w.get() as usize, h.get() as usize);
-        if !app.hab.avec_image() && app.pal.clear_u32() != socle::theme::palette(app.pal.dark).clear_u32() {
+        if !app.hab.avec_image() && app.pal.clear_u32() != app.hab.palette_base().clear_u32() {
             buf.fill(app.pal.clear_u32()); // uni de Mémoire (brun nuit en sombre)
         }
         {
@@ -254,6 +254,9 @@ impl Runner {
             Some(v) => ((v.x as f64 + 24.0 * sf).min(w as f64 * 0.92).max(520.0 * sf), (v.y as f64 + 70.0 * sf).min(h as f64 * 0.92).max(320.0 * sf)),
             None => ((1120.0 * sf).min(w as f64 * 0.9), (720.0 * sf).min(h as f64 * 0.85)),
         };
+        // captures de test au cadrage des maquettes : `MEMOIRE_TAILLE=1600x1000` (pixels)
+        let taille = std::env::var("MEMOIRE_TAILLE").ok().filter(|_| socle::testmode::enabled());
+        let (cw, ch) = taille.as_deref().and_then(|t| t.split_once('x')).and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))).unwrap_or((cw, ch));
         let _ = g.window.request_inner_size(PhysicalSize::new(cw as u32, ch as u32));
         g.window.set_outer_position(PhysicalPosition::new(x + (w - cw as i32) / 2, y + (h - ch as i32) / 3));
     }

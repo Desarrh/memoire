@@ -1,6 +1,6 @@
 //! Dessin de l'historique, maquette « Fil » : grand titre, recherche, filtres en pastilles, jour
 //! affiché et jours récents, cartes par genre en colonnes (qui se soulèvent au survol), aperçu
-//! en grand (Espace), fenêtre « Apparence ». Les cartes deviennent du verre sur un fond d'image.
+//! en grand (Espace), fenêtre « Apparence ». Sur un fond d'image, en-tête, cartes et pied sont des plaques de verre séparées.
 
 use super::{App, filters, now, src_label};
 use crate::cartes::{self, Genre};
@@ -85,7 +85,7 @@ fn bouton(ui: &mut Ui, p: &Palette, ic: Icon, label: &str, principal: bool, acti
 
 impl App {
     /// Fond d'une carte : aplat net et liseré fin (sur un fond d'image, l'aplat est la surface
-    /// translucide posée sur l'unique panneau de verre).
+    /// translucide posée sur le verre de la carte).
     fn fond_carte(&self, sel: bool, hov: f32) -> (Color32, Stroke) {
         let p = &self.pal;
         let base = if p.dark || self.hab.avec_image() { p.surface } else { theme::blend(p.surface, Color32::WHITE, 0.45) };
@@ -114,17 +114,25 @@ impl App {
         }
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(root, |ui| {
             let mut s = ui.max_rect();
-            if self.hab.avec_image() {
-                // une seule surface de verre : tout le contenu reste lisible sur l'image
+            let image = self.hab.avec_image();
+            // plaques de l'en-tête et du pied, dessinées sous leur contenu (taille connue après)
+            let plaques = [ui.painter().add(egui::Shape::Noop), ui.painter().add(egui::Shape::Noop)];
+            if image {
                 s = s.shrink(12.0);
-                self.hab.marquer(ui.ctx(), s, 12.0);
-                let reflet = if self.pal.dark { Color32::WHITE.gamma_multiply(0.14) } else { Color32::WHITE.gamma_multiply(0.6) };
-                ui.painter().rect_stroke(s, cr(12.0), Stroke::new(1.0, reflet), StrokeKind::Inside);
             }
             let y = self.entete(ui, s, modal);
             let y = self.barre_jour(ui, s, y);
             let bas = s.bottom() - 34.0;
-            let zone = Rect::from_min_max(pos2(s.left() + MARGE, y + 10.0), pos2(s.right() - MARGE, bas - 6.0));
+            let mut zone = Rect::from_min_max(pos2(s.left() + MARGE, y + 10.0), pos2(s.right() - MARGE, bas - 6.0));
+            if image {
+                // sur une image : en-tête, cartes et pied flottent séparément, l'image se voit entre eux
+                let reflet = if self.pal.dark { Color32::WHITE.gamma_multiply(0.14) } else { Color32::WHITE.gamma_multiply(0.6) };
+                for (k, r) in [Rect::from_min_max(s.min, pos2(s.right(), y + 10.0)), Rect::from_min_max(pos2(s.left(), bas), s.max)].into_iter().enumerate() {
+                    self.hab.marquer(ui.ctx(), r, 12.0);
+                    ui.painter().set(plaques[k], egui::epaint::RectShape::new(r, cr(12.0), self.pal.surface, Stroke::new(1.0, reflet), StrokeKind::Inside));
+                }
+                zone = Rect::from_min_max(pos2(zone.left(), y + 22.0), pos2(zone.right(), bas - 12.0));
+            }
             ui.scope_builder(egui::UiBuilder::new().max_rect(zone), |ui| self.cartes(ui));
             self.pied(ui, s);
         });
@@ -314,7 +322,10 @@ impl App {
             } else {
                 tr!("Rien ici.")
             };
-            texte(ui, ui.max_rect().center_top() + vec2(0.0, 60.0), Align2::CENTER_CENTER, msg, f(14.0), p.muted);
+            let r = texte(ui, ui.max_rect().center_top() + vec2(0.0, 60.0), Align2::CENTER_CENTER, msg, f(14.0), p.muted);
+            if self.hab.avec_image() {
+                self.hab.marquer(ui.ctx(), r.expand2(vec2(14.0, 8.0)), 6.0);
+            }
             return;
         }
         let w = ui.available_width();
@@ -354,7 +365,10 @@ impl App {
             }
             for (ty, d) in &titres {
                 let t = if groupe { cartes::titre_jour(*d, auj).to_uppercase() } else { String::new() };
-                texte(ui, pos2(zone.left(), zone.top() + ty + 10.0), Align2::LEFT_CENTER, &t, fb(11.0), p.muted);
+                let r = texte(ui, pos2(zone.left(), zone.top() + ty + 10.0), Align2::LEFT_CENTER, &t, fb(11.0), p.muted);
+                if self.hab.avec_image() {
+                    self.hab.marquer(ui.ctx(), r.expand2(vec2(8.0, 4.0)).intersect(ui.clip_rect()), 4.0);
+                }
             }
             let vis = ui.clip_rect();
             for (i, base) in places.iter().enumerate() {
@@ -369,6 +383,9 @@ impl App {
                 let hov = anim::t(ui.ctx(), resp.id.with("b"), resp.hovered());
                 let sel = i == self.sel || self.multi.contains(&id);
                 self.rows.push(r);
+                if self.hab.avec_image() {
+                    self.hab.marquer(ui.ctx(), r.intersect(vis), RAYON);
+                }
                 self.carte(ui, i, r, sel, hov);
                 // agrandir : petit bouton au survol (ou sur la carte choisie)
                 if resp.hovered() || i == self.sel {
@@ -862,15 +879,7 @@ impl App {
             });
             ui.add_space(10.0);
             egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 0)).show(ui, |ui| {
-                self.hab.reglages(ui);
-                ui.add_space(12.0);
-                ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(tr!("Thème")).strong());
-                    let mut i = self.hab.sombre() as usize;
-                    if socle::ui::segmented(ui, &op, &mut i, &[(Some(Icon::Sun), tr!("Clair")), (Some(Icon::Moon), tr!("Sombre"))]) && (i == 1) != self.hab.sombre() {
-                        self.run_command("theme");
-                    }
-                });
+                self.hab.reglages(ui); // thème (sombre, clair, comme Windows) en premier
             });
         });
         if m.close {

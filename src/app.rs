@@ -13,7 +13,7 @@ use crate::{secrets, transform};
 use egui::{Color32, Key, Modifiers, Rect, Sense, Stroke, Vec2, pos2, vec2};
 use serde::{Deserialize, Serialize};
 use socle::icons::{self, Icon, Look};
-use socle::theme::{self, Habillage, Palette, taille};
+use socle::theme::{self, Habillage, ModeTheme, Palette, taille};
 use socle::tr;
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -35,6 +35,8 @@ pub struct Settings {
     pub demarrage_windows: bool,
     pub effacer_secrets_30s: bool,
     pub ocr: bool,
+    /// ancien choix clair / sombre (avant 0.4.1) : lu une fois, devient `apparence.theme`
+    #[serde(skip_serializing)]
     pub sombre: Option<bool>,
     pub dossier_captures: Option<String>,
     /// ancien comportement : la fenêtre se ferme après une copie
@@ -195,11 +197,15 @@ fn now() -> i64 {
 }
 
 impl App {
-    pub fn new(ctx: &egui::Context, s: Settings, dir: PathBuf, wake: Wake) -> Self {
+    pub fn new(ctx: &egui::Context, mut s: Settings, dir: PathBuf, wake: Wake) -> Self {
         theme::install_fonts_with(ctx, theme::FontOptions { bold: true, ..Default::default() });
         theme::install_display(ctx);
-        let dark = s.sombre.unwrap_or_else(|| theme::system_dark(ctx));
-        let mut hab = Habillage::new(ctx, theme::identite::MEMOIRE, s.apparence.clone(), dark);
+        let ancien = s.sombre.take();
+        if let Some(d) = ancien {
+            s.apparence.theme.get_or_insert(if d { ModeTheme::Sombre } else { ModeTheme::Clair });
+        }
+        // le thème (sombre, clair ou comme Windows, suivi en direct) est décidé par l'habillage
+        let mut hab = Habillage::new(ctx, theme::identite::MEMOIRE, s.apparence.clone(), theme::system_dark(ctx));
         if socle::testmode::enabled() {
             hab.set_dossier_cache("MemoireTest");
         }
@@ -268,6 +274,9 @@ impl App {
             out: Out::default(),
         };
         a.couleurs(ctx);
+        if ancien.is_some() {
+            a.saver.touch(); // le fichier de réglages perd l'ancien champ `sombre`
+        }
         // images dont le texte n'a pas encore été lu (app fermée pendant l'OCR)
         if a.s.ocr {
             if let Some(st) = &a.store {
@@ -316,7 +325,7 @@ impl App {
             return;
         }
         let sombre = self.hab.sombre();
-        let mut o = theme::palette(sombre);
+        let mut o = self.hab.palette_base();
         o.accent = hp.accent;
         o.on_accent = hp.on_accent;
         if sombre {
@@ -324,7 +333,16 @@ impl App {
         }
         o.sel_bg = theme::blend(o.surface, o.accent, if sombre { 0.30 } else { 0.22 });
         self.opaque = o;
-        self.pal = if self.hab.avec_image() { hp } else { o };
+        self.pal = if self.hab.avec_image() {
+            // surfaces translucides de l'habillage, mais aux tons de Mémoire (brun chaud en sombre)
+            let mut h = hp;
+            let a = |c: Color32, o: Color32| o.gamma_multiply(c.a() as f32 / 255.0);
+            (h.surface, h.side, h.chrome, h.code) = (a(hp.surface, o.surface), a(hp.side, o.side), a(hp.chrome, o.chrome), a(hp.code, o.code));
+            (h.text, h.muted) = (o.text, o.muted);
+            h
+        } else {
+            o
+        };
         theme::apply(ctx, &o);
         // curseur fixe : un curseur qui clignote redessine la fenêtre deux fois par seconde
         ctx.all_styles_mut(|s| s.visuals.text_cursor.blink = false);
@@ -795,11 +813,10 @@ impl App {
                 self.toast(if self.paused { tr!("Enregistrement en pause") } else { tr!("Enregistrement repris") }, false);
             }
             "theme" => {
-                let sombre = !self.hab.sombre();
-                self.s.sombre = Some(sombre);
-                self.hab.set_sombre(&ctx, sombre);
+                // raccourci : l'inverse du thème affiché (enregistré via `hab.modifie()`)
+                let m = if self.hab.sombre() { ModeTheme::Clair } else { ModeTheme::Sombre };
+                self.hab.set_mode_theme(&ctx, m);
                 self.couleurs(&ctx);
-                self.saver.touch();
             }
             "reglages" => {
                 let _ = socle::settings::save(nom_reglages(), &self.s);
