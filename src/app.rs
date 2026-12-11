@@ -337,13 +337,15 @@ impl App {
             o = chaud(o);
         }
         o.sel_bg = theme::blend(o.surface, o.accent, if sombre { 0.30 } else { 0.22 });
+        // fenêtres par-dessus (Réglages, palette, aperçu) : opaques, aux tons de Mémoire
+        o.popup = o.surface;
         self.opaque = o;
         self.pal = if self.hab.avec_image() {
             // surfaces translucides de l'habillage, mais aux tons de Mémoire (brun chaud en sombre)
             let mut h = hp;
             let a = |c: Color32, o: Color32| o.gamma_multiply(c.a() as f32 / 255.0);
             (h.surface, h.side, h.chrome, h.code) = (a(hp.surface, o.surface), a(hp.side, o.side), a(hp.chrome, o.chrome), a(hp.code, o.code));
-            (h.text, h.muted) = (o.text, o.muted);
+            (h.text, h.muted, h.popup) = (o.text, o.muted, o.popup);
             h
         } else {
             o
@@ -865,11 +867,12 @@ impl App {
         self.hab.debut(ctx);
         self.couleurs(ctx);
         if !self.scene && socle::testmode::enabled() {
-            // captures de test : « detail », « apparence », « q=<recherche> », « jour-1 »
+            // captures de test : « detail », « apparence », « palette », « q=<recherche> », « jour-1 »
             self.scene = true;
             match std::env::var("MEMOIRE_SCENE").unwrap_or_default().as_str() {
                 "detail" => self.detail = true,
                 "apparence" => self.apparence = true,
+                "palette" => self.palette.open_with("verre"),
                 "jour-1" => {
                     self.refresh();
                     self.changer_jour(true)

@@ -128,7 +128,9 @@ impl App {
         let o = &self.opaque;
         let image = self.hab.avec_image();
         let carte = if p.dark || image { p.surface } else { theme::blend(p.surface, Color32::WHITE, 0.45) };
-        let discret = theme::blend(o.muted, o.surface, 0.25);
+        // verre invisible : texte discret = `muted` (assez clair pour un contour sombre ; mélangé à
+        // la surface, il recevait un contour clair et paraissait en gras blanc)
+        let discret = if image && self.hab.verre_invisible() { o.muted } else { theme::blend(o.muted, o.surface, 0.25) };
         let libelle = theme::blend(o.text, o.muted, 0.15);
         let (code_texte, json, pdf) = if p.dark { (hex(0xE9C46A), hex(0x9ECE6A), hex(0xFF7B72)) } else { (p.accent, p.add, p.del) };
         if image {
