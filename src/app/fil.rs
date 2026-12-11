@@ -1,6 +1,7 @@
-//! Dessin de l'historique, maquette « Fil » : grand titre, recherche, filtres en pastilles, jour
-//! affiché et jours récents, cartes par genre en colonnes (qui se soulèvent au survol), aperçu
-//! en grand (Espace), fenêtre « Apparence ». Sur un fond d'image, en-tête, cartes et pied sont des plaques de verre séparées.
+//! Dessin de l'historique, maquette « Fil » (mêmes mesures que `socle/examples/maquettes.rs`,
+//! `memoire_fil`) : grand titre, recherche, filtres en pastilles, jour affiché et jours récents,
+//! cartes par genre en colonnes, aperçu en grand (Espace), fenêtre « Réglages ». Sur un fond
+//! d'image, l'en-tête et chaque carte sont des plaques de verre séparées.
 
 use super::{App, filters, now, src_label};
 use crate::cartes::{self, Genre};
@@ -8,14 +9,19 @@ use crate::store::{Entry, Kind};
 use crate::transform;
 use egui::{Align2, Color32, CornerRadius, FontId, Id, Key, Modifiers, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use socle::icons::{self, Icon};
-use socle::theme::{self, Palette, anim};
+use socle::theme::{self, Palette, anim, hex};
 use socle::tr;
 
-const MARGE: f32 = 28.0;
+/// Marge gauche et droite du contenu.
+const MARGE: f32 = 40.0;
+/// Écart entre deux cartes.
 const ECART: f32 = 14.0;
-const RAYON: f32 = 8.0;
+/// Rayon des cartes et de la recherche.
+const RAYON: f32 = 14.0;
 /// Largeur minimale d'une colonne de cartes.
-const COLONNE: f32 = 250.0;
+const COLONNE: f32 = 240.0;
+/// Haut des cartes (sous le titre de section), depuis le haut de la fenêtre.
+const HAUT_CARTES: f32 = 230.0;
 
 fn f(t: f32) -> FontId {
     FontId::proportional(t)
@@ -23,12 +29,45 @@ fn f(t: f32) -> FontId {
 fn fb(t: f32) -> FontId {
     FontId::new(t, theme::bold())
 }
+fn mono(t: f32) -> FontId {
+    FontId::monospace(t)
+}
 fn cr(r: f32) -> CornerRadius {
     CornerRadius::same(r.round().clamp(0.0, 255.0) as u8)
 }
 
 fn texte(ui: &Ui, pos: Pos2, al: Align2, s: &str, font: FontId, c: Color32) -> Rect {
     ui.painter().text(pos, al, s, font, c)
+}
+
+fn icone(ui: &Ui, c: Pos2, taille: f32, ic: Icon, col: Color32) {
+    icons::paint(ui.painter(), Rect::from_center_size(c, vec2(taille, taille)), ic, col);
+}
+
+/// Ombre portée noire sous une carte (pas de halo coloré).
+fn ombre(ui: &Ui, r: Rect, rayon: f32, flou: u8, dy: i8, c: Color32) {
+    ui.painter().add(egui::Shadow { offset: [0, dy], blur: flou, spread: 0, color: c }.as_shape(r, cr(rayon)));
+}
+
+/// Nuances de la maquette « Fil » tirées de la palette : aplats nets sur fond uni, voiles sur
+/// une image (ils suivent alors l'opacité choisie dans Apparence, jusqu'à 0 %).
+#[derive(Clone, Copy)]
+struct Tons {
+    carte: Color32,
+    carte_survol: Color32,
+    lisere: Color32,
+    /// filtre inactif
+    puce: Color32,
+    /// numéro Alt+n, « texte reconnu », touches
+    pastille: Color32,
+    /// texte tertiaire (heure, indications)
+    discret: Color32,
+    /// genre d'une carte
+    libelle: Color32,
+    code: Color32,
+    code_texte: Color32,
+    json: Color32,
+    pdf: Color32,
 }
 
 /// Icône d'un fichier selon son extension.
@@ -63,34 +102,53 @@ fn nom_carte(g: Genre, e: &Entry) -> &'static str {
     if g == Genre::Image && e.src == "Capture" { tr!("Capture") } else { g.nom() }
 }
 
-/// Bouton (icône + texte), aplat net : accent pour l'action principale, liseré sinon.
+/// Bouton de l'aperçu en grand (maquette B) : pilule d'accent avec texte pour l'action
+/// principale, rond avec icône et infobulle pour les autres.
 fn bouton(ui: &mut Ui, p: &Palette, ic: Icon, label: &str, principal: bool, actif: bool) -> egui::Response {
-    let (fg, font) = if principal { (p.on_accent, fb(13.5)) } else { (p.text, f(13.5)) };
-    let g = ui.painter().layout_no_wrap(label.into(), font, fg);
-    let (r, resp) = ui.allocate_exact_size(vec2(g.size().x + 44.0, 34.0), Sense::click());
-    let fill = if principal {
-        p.accent
-    } else if actif {
-        p.sel_bg
-    } else {
-        Color32::TRANSPARENT
-    };
-    ui.painter().rect(r, cr(6.0), fill, Stroke::new(1.0, if principal { p.accent } else { p.border }), StrokeKind::Inside);
     let voile = if p.dark { Color32::WHITE.gamma_multiply(0.08) } else { Color32::BLACK.gamma_multiply(0.06) };
-    anim::fond(ui, r, &resp, false, voile, voile, cr(6.0));
-    icons::paint(ui.painter(), Rect::from_center_size(pos2(r.left() + 19.0, r.center().y), vec2(15.0, 15.0)), ic, fg);
-    ui.painter().galley(pos2(r.left() + 33.0, r.center().y - g.size().y / 2.0), g, fg);
-    resp
+    if principal {
+        let g = ui.painter().layout_no_wrap(label.into(), fb(13.5), p.on_accent);
+        let (r, resp) = ui.allocate_exact_size(vec2(g.size().x + 50.0, 38.0), Sense::click());
+        ui.painter().rect_filled(r, cr(19.0), p.accent);
+        anim::fond(ui, r, &resp, false, voile, voile, cr(19.0));
+        icone(ui, pos2(r.left() + 22.0, r.center().y), 15.0, ic, p.on_accent);
+        ui.painter().galley(pos2(r.left() + 38.0, r.center().y - g.size().y / 2.0), g, p.on_accent);
+        return resp;
+    }
+    let (r, resp) = ui.allocate_exact_size(vec2(38.0, 38.0), Sense::click());
+    ui.painter().rect(r, cr(19.0), if actif { p.sel_bg } else { Color32::TRANSPARENT }, Stroke::new(1.0, p.border), StrokeKind::Inside);
+    anim::fond(ui, r, &resp, false, voile, voile, cr(19.0));
+    icone(ui, r.center(), 15.0, ic, if actif { p.accent } else { p.text });
+    resp.on_hover_text(label)
 }
 
 impl App {
-    /// Fond d'une carte : aplat net et liseré fin (sur un fond d'image, l'aplat est la surface
-    /// translucide posée sur le verre de la carte).
-    fn fond_carte(&self, sel: bool, hov: f32) -> (Color32, Stroke) {
+    fn tons(&self) -> Tons {
         let p = &self.pal;
-        let base = if p.dark || self.hab.avec_image() { p.surface } else { theme::blend(p.surface, Color32::WHITE, 0.45) };
-        let bord = if sel { Stroke::new(1.5, p.accent) } else { Stroke::new(1.0, theme::blend(p.border, p.muted, 0.5 * hov)) };
-        (base, bord)
+        let o = &self.opaque;
+        let image = self.hab.avec_image();
+        let carte = if p.dark || image { p.surface } else { theme::blend(p.surface, Color32::WHITE, 0.45) };
+        let discret = theme::blend(o.muted, o.surface, 0.25);
+        let libelle = theme::blend(o.text, o.muted, 0.15);
+        let (code_texte, json, pdf) = if p.dark { (hex(0xE9C46A), hex(0x9ECE6A), hex(0xFF7B72)) } else { (p.accent, p.add, p.del) };
+        if image {
+            Tons { carte, carte_survol: theme::blend(carte, p.soft, 0.5), lisere: p.border, puce: p.soft, pastille: p.soft, discret, libelle, code: p.soft, code_texte, json, pdf }
+        } else {
+            let base = if p.dark { p.surface } else { p.bg };
+            Tons {
+                carte,
+                carte_survol: if p.dark { p.soft } else { Color32::WHITE },
+                lisere: theme::blend(p.surface, p.border, 0.6),
+                puce: theme::blend(base, p.text, if p.dark { 0.03 } else { 0.05 }),
+                pastille: theme::blend(p.surface, p.text, 0.08),
+                discret,
+                libelle,
+                code: if p.dark { p.chrome } else { p.code },
+                code_texte,
+                json,
+                pdf,
+            }
+        }
     }
 
     pub(super) fn draw_history(&mut self, root: &mut Ui) {
@@ -113,26 +171,25 @@ impl App {
             self.refresh();
         }
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(root, |ui| {
-            let mut s = ui.max_rect();
+            let s = ui.max_rect();
             let image = self.hab.avec_image();
-            // plaques de l'en-tête et du pied, dessinées sous leur contenu (taille connue après)
-            let plaques = [ui.painter().add(egui::Shape::Noop), ui.painter().add(egui::Shape::Noop)];
-            if image {
-                s = s.shrink(12.0);
+            // plaque de l'en-tête, dessinée sous son contenu (taille connue après)
+            let plaque = ui.painter().add(egui::Shape::Noop);
+            self.entete(ui, s, modal);
+            let groupe = !self.query.trim().is_empty() || self.filter == 5;
+            if !groupe {
+                self.barre_jour(ui, s);
             }
-            let y = self.entete(ui, s, modal);
-            let y = self.barre_jour(ui, s, y);
-            let bas = s.bottom() - 34.0;
-            let mut zone = Rect::from_min_max(pos2(s.left() + MARGE, y + 10.0), pos2(s.right() - MARGE, bas - 6.0));
+            // en recherche, le titre de chaque jour est dans la zone des cartes (à la place de la barre du jour)
+            let haut = s.top() + if groupe { HAUT_CARTES - 26.0 } else { HAUT_CARTES };
             if image {
-                // sur une image : en-tête, cartes et pied flottent séparément, l'image se voit entre eux
+                // sur une image : en-tête et cartes flottent séparément, l'image se voit entre eux
+                let r = Rect::from_min_max(s.min + vec2(12.0, 12.0), pos2(s.right() - 12.0, s.top() + if groupe { 192.0 } else { 222.0 }));
                 let reflet = if self.pal.dark { Color32::WHITE.gamma_multiply(0.14) } else { Color32::WHITE.gamma_multiply(0.6) };
-                for (k, r) in [Rect::from_min_max(s.min, pos2(s.right(), y + 10.0)), Rect::from_min_max(pos2(s.left(), bas), s.max)].into_iter().enumerate() {
-                    self.hab.marquer(ui.ctx(), r, 12.0);
-                    ui.painter().set(plaques[k], egui::epaint::RectShape::new(r, cr(12.0), self.pal.surface, Stroke::new(1.0, reflet), StrokeKind::Inside));
-                }
-                zone = Rect::from_min_max(pos2(zone.left(), y + 22.0), pos2(zone.right(), bas - 12.0));
+                self.hab.marquer(ui.ctx(), r, 18.0);
+                ui.painter().set(plaque, egui::epaint::RectShape::new(r, cr(18.0), self.pal.surface, Stroke::new(1.0, reflet), StrokeKind::Inside));
             }
+            let zone = Rect::from_min_max(pos2(s.left() + MARGE, haut), pos2(s.right() - MARGE, s.bottom() - 36.0));
             ui.scope_builder(egui::UiBuilder::new().max_rect(zone), |ui| self.cartes(ui));
             self.pied(ui, s);
         });
@@ -144,63 +201,73 @@ impl App {
         }
     }
 
-    /// Titre, compteur, Capture, recherche, filtres. Renvoie le bas de la zone.
-    fn entete(&mut self, ui: &mut Ui, s: Rect, modal: bool) -> f32 {
+    /// Titre, compteur, Capture, recherche, filtres.
+    fn entete(&mut self, ui: &mut Ui, s: Rect, modal: bool) {
         let p = self.pal;
+        let t = self.tons();
         let (lx, rx) = (s.left() + MARGE, s.right() - MARGE);
-        let ty = s.top() + 40.0;
-        let titre = texte(ui, pos2(lx, ty), Align2::LEFT_CENTER, "Mémoire", FontId::new(32.0, theme::display()), p.text);
+        let titre = texte(ui, pos2(lx, s.top() + 48.0), Align2::LEFT_CENTER, "Mémoire", FontId::new(34.0, theme::display()), p.text);
         let n = self.store.as_ref().map_or(0, |s| s.entries.len());
-        texte(ui, pos2(titre.right() + 16.0, ty + 5.0), Align2::LEFT_CENTER, &tr!("{n} entrée · chiffrée sur ce PC|{n} entrées · chiffrées sur ce PC", n = n), f(13.0), p.muted);
-        // Capture (bouton principal), Apparence
+        let c = texte(ui, pos2(titre.right() + 28.0, s.top() + 54.0), Align2::LEFT_CENTER, &tr!("{n} entrée|{n} entrées", n = n), f(13.0), p.muted);
+        // chiffré : une icône, le détail en infobulle
+        let cadenas = Rect::from_center_size(pos2(c.right() + 14.0, c.center().y), vec2(18.0, 18.0));
+        ui.interact(cadenas, Id::unique("chiffre"), Sense::hover()).on_hover_text(tr!("Chiffrées sur ce PC"));
+        icone(ui, cadenas.center(), 13.0, Icon::Shield, t.discret);
+
+        // Capture (seul aplat d'accent de l'en-tête), puis Réglages
         let lab = format!("{}  {}", tr!("Capture"), self.s.raccourci_capture);
         let g = ui.painter().layout_no_wrap(lab, fb(13.0), p.on_accent);
-        let cap = Rect::from_min_size(pos2(rx - g.size().x - 50.0, ty - 17.0), vec2(g.size().x + 50.0, 34.0));
-        let rc = ui.interact(cap, Id::unique("capture"), Sense::click()).on_hover_text(tr!("Nouvelle capture"));
-        ui.painter().rect_filled(cap, cr(6.0), p.accent);
-        anim::fond(ui, cap, &rc, false, Color32::WHITE.gamma_multiply(0.12), Color32::WHITE.gamma_multiply(0.12), cr(6.0));
-        icons::paint(ui.painter(), Rect::from_center_size(pos2(cap.left() + 21.0, cap.center().y), vec2(16.0, 16.0)), Icon::Camera, p.on_accent);
-        ui.painter().galley(pos2(cap.left() + 38.0, cap.center().y - g.size().y / 2.0), g, p.on_accent);
+        let cap = Rect::from_min_size(pos2(rx - g.size().x - 62.0, s.top() + 30.0), vec2(g.size().x + 62.0, 38.0));
+        let rc = ui.interact(cap, Id::unique("capture"), Sense::click());
+        ui.painter().rect_filled(cap, cr(19.0), p.accent);
+        anim::fond(ui, cap, &rc, false, Color32::WHITE.gamma_multiply(0.12), Color32::WHITE.gamma_multiply(0.12), cr(19.0));
+        icone(ui, pos2(cap.left() + 22.0, cap.center().y), 16.0, Icon::Camera, p.on_accent);
+        ui.painter().galley(pos2(cap.left() + 40.0, cap.center().y - g.size().y / 2.0), g, p.on_accent);
         if rc.clicked() {
             self.run_command("capture");
         }
-        let ap = Rect::from_center_size(pos2(cap.left() - 26.0, ty), vec2(34.0, 34.0));
-        let ra = ui.interact(ap, Id::unique("apparence"), Sense::click()).on_hover_text(tr!("Apparence : fond, flou, accent…"));
-        anim::fond(ui, ap, &ra, self.apparence, p.hover_bg, p.sel_bg, cr(6.0));
-        icons::paint(ui.painter(), ap.shrink(9.0), Icon::Image, if ra.hovered() { p.accent } else { p.muted });
+        let ap = Rect::from_center_size(pos2(cap.left() - 27.0, cap.center().y), vec2(38.0, 38.0));
+        let ra = ui.interact(ap, Id::unique("reglages"), Sense::click()).on_hover_text(tr!("Réglages"));
+        anim::fond(ui, ap, &ra, self.apparence, p.hover_bg, p.sel_bg, cr(19.0));
+        icone(ui, ap.center(), 18.0, Icon::Settings, if ra.hovered() || self.apparence { p.accent } else { p.muted });
         if ra.clicked() {
             self.apparence = !self.apparence;
         }
 
         // recherche (dans tout l'historique)
-        let sr = Rect::from_min_size(pos2(lx, s.top() + 72.0), vec2(rx - lx, 44.0));
+        let sr = Rect::from_min_size(pos2(lx, s.top() + 88.0), vec2(rx - lx, 48.0));
         let sid = Id::unique("recherche");
-        let focus = ui.memory(|m| m.has_focus(sid));
-        let (fond, _) = self.fond_carte(false, 0.0);
-        ui.painter().rect(sr, cr(RAYON), fond, Stroke::new(1.0, if focus { p.accent } else { p.border }), StrokeKind::Inside);
-        icons::paint(ui.painter(), Rect::from_center_size(pos2(sr.left() + 24.0, sr.center().y), vec2(18.0, 18.0)), Icon::Search, p.accent);
+        ui.painter().rect(sr, cr(RAYON), t.carte, Stroke::new(1.0, p.border), StrokeKind::Inside);
+        icone(ui, pos2(sr.left() + 24.0, sr.center().y), 18.0, Icon::Search, p.accent);
         let droite = if self.query.is_empty() {
-            let k = format!("{} · Ctrl+K", self.s.raccourci_historique);
-            texte(ui, pos2(sr.right() - 16.0, sr.center().y), Align2::RIGHT_CENTER, &k, f(12.0), p.muted).left()
+            // touches : raccourci d'ouverture et palette de commandes
+            let debut = sr.right() - 120.0;
+            let mut kx = debut;
+            for k in [self.s.raccourci_historique.replace('+', " "), "Ctrl K".to_string()] {
+                let g = ui.painter().layout_no_wrap(k, f(11.0), p.muted);
+                let r = Rect::from_min_size(pos2(kx, sr.center().y - 9.0), vec2(g.size().x + 10.0, 18.0));
+                ui.painter().rect(r, cr(5.0), t.pastille, Stroke::new(1.0, p.border), StrokeKind::Inside);
+                ui.painter().galley(pos2(r.left() + 5.0, r.center().y - g.size().y / 2.0), g, p.muted);
+                kx = r.right() + 6.0;
+            }
+            debut
         } else {
-            let cl = Rect::from_center_size(pos2(sr.right() - 22.0, sr.center().y), vec2(24.0, 24.0));
+            let cl = Rect::from_center_size(pos2(sr.right() - 24.0, sr.center().y), vec2(26.0, 26.0));
             let rcl = ui.interact(cl, sid.with("vider"), Sense::click()).on_hover_text(tr!("Effacer"));
-            anim::fond(ui, cl, &rcl, false, p.hover_bg, p.hover_bg, cr(6.0));
-            icons::paint(ui.painter(), cl.shrink(6.0), Icon::Close, p.muted);
+            anim::fond(ui, cl, &rcl, false, p.hover_bg, p.hover_bg, cr(13.0));
+            icone(ui, cl.center(), 12.0, Icon::Close, p.muted);
             if rcl.clicked() {
                 self.query.clear();
                 self.focus_search = true;
             }
-            let n = self.results.len();
-            let t = texte(ui, pos2(cl.left() - 8.0, sr.center().y), Align2::RIGHT_CENTER, &tr!("{n} résultat|{n} résultats", n = n), f(12.0), p.muted);
-            t.left()
+            texte(ui, pos2(cl.left() - 8.0, sr.center().y), Align2::RIGHT_CENTER, &self.results.len().to_string(), f(12.0), p.muted).left()
         };
         let er = Rect::from_min_max(pos2(sr.left() + 46.0, sr.top()), pos2(droite - 10.0, sr.bottom()));
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(er).layout(egui::Layout::left_to_right(egui::Align::Center)));
         let r = child.add(
             egui::TextEdit::singleline(&mut self.query)
                 .id(sid)
-                .hint_text(egui::RichText::new(tr!("Chercher dans tout l'historique : texte, liens et texte des images")).color(p.muted))
+                .hint_text(egui::RichText::new(tr!("Chercher")).color(t.discret))
                 .frame(egui::Frame::NONE)
                 .desired_width(er.width())
                 .margin(egui::Margin::ZERO)
@@ -213,65 +280,56 @@ impl App {
             self.focus_search = false;
         }
 
-        // filtres en onglets, avec leur nombre dans la portée affichée
+        // filtres en pastilles, avec leur nombre dans la portée affichée
         let mut x = lx;
-        let fy = sr.bottom() + 12.0;
         for (i, nom) in filters().iter().enumerate() {
             let c = self.comptes[i].to_string();
             let on = self.filter == i;
-            let gn = ui.painter().layout_no_wrap(nom.to_string(), if on { fb(13.5) } else { f(13.5) }, p.text);
-            let gc = ui.painter().layout_no_wrap(c.clone(), f(12.0), p.muted);
-            let r = Rect::from_min_size(pos2(x, fy), vec2(gn.size().x + gc.size().x + 6.0, 30.0));
+            let g = ui.painter().layout_no_wrap(format!("{nom}  {c}"), f(13.0), p.text);
+            let r = Rect::from_min_size(pos2(x, s.top() + 150.0), vec2(g.size().x + 26.0, 30.0));
             let resp = ui.interact(r, Id::unique(("filtre", i)), Sense::click());
-            let fg = if on || resp.hovered() { p.text } else { p.muted };
-            texte(ui, pos2(r.left(), r.center().y), Align2::LEFT_CENTER, nom, if on { fb(13.5) } else { f(13.5) }, fg);
-            texte(ui, pos2(r.right(), r.center().y + 1.0), Align2::RIGHT_CENTER, &c, f(12.0), p.muted);
-            if on {
-                ui.painter().hline(r.left()..=r.right(), r.bottom() - 1.0, Stroke::new(2.0, p.accent));
-            }
+            let hov = anim::t(ui.ctx(), resp.id.with("s"), resp.hovered() && !on);
+            let fond = if on { p.accent } else { theme::blend(t.puce, t.pastille, hov) };
+            ui.painter().rect_filled(r, cr(15.0), fond);
+            let (fg, fc) = if on { (p.on_accent, p.on_accent.gamma_multiply(0.7)) } else { (t.libelle, t.discret) };
+            texte(ui, pos2(r.left() + 13.0, r.center().y), Align2::LEFT_CENTER, nom, if on { fb(13.0) } else { f(13.0) }, fg);
+            texte(ui, pos2(r.right() - 13.0, r.center().y), Align2::RIGHT_CENTER, &c, f(12.0), fc);
             if resp.clicked() {
                 self.filter = i;
                 self.focus_search = true;
             }
-            x = r.right() + 22.0;
+            x = r.right() + 8.0;
         }
-        ui.painter().hline(lx..=rx, fy + 30.0, Stroke::new(1.0, p.border));
-        fy + 30.0
     }
 
-    /// Jour affiché (← →) et jours récents ; en recherche : « dans tout l'historique ».
-    fn barre_jour(&mut self, ui: &mut Ui, s: Rect, y: f32) -> f32 {
+    /// Jour affiché (‹ ›, ← →) en titre de section, et jours récents à droite.
+    fn barre_jour(&mut self, ui: &mut Ui, s: Rect) {
         let p = self.pal;
+        let t = self.tons();
         let (lx, rx) = (s.left() + MARGE, s.right() - MARGE);
-        let cy = y + 30.0;
+        let cy = s.top() + HAUT_CARTES - 20.0;
         let auj = chrono::Local::now().date_naive();
-        let cherche = !self.query.trim().is_empty();
-        if cherche || self.filter == 5 {
-            let t = if cherche { tr!("Dans tout l'historique, par jour") } else { tr!("Toutes les épingles, par jour") };
-            texte(ui, pos2(lx, cy), Align2::LEFT_CENTER, t, fb(15.0), p.text);
-            return cy + 14.0;
-        }
         let jour = self.jour_vu.unwrap_or(auj);
         let fleche = |ui: &mut Ui, c: Pos2, ic: Icon, actif: bool, id: &str, aide: &str| -> bool {
-            let r = Rect::from_center_size(c, vec2(28.0, 28.0));
+            let r = Rect::from_center_size(c, vec2(22.0, 22.0));
             let resp = ui.interact(r, Id::unique(id), if actif { Sense::click() } else { Sense::hover() }).on_hover_text(aide);
             if actif {
-                anim::fond(ui, r, &resp, false, p.hover_bg, p.hover_bg, cr(8.0));
+                anim::fond(ui, r, &resp, false, p.hover_bg, p.hover_bg, cr(11.0));
             }
-            icons::paint(ui.painter(), r.shrink(7.0), ic, if actif { p.text } else { p.muted.gamma_multiply(0.4) });
+            icone(ui, c, 12.0, ic, if actif { p.text } else { t.discret.gamma_multiply(0.4) });
             actif && resp.clicked()
         };
+        let tj = texte(ui, pos2(lx, cy), Align2::LEFT_CENTER, &cartes::titre_jour(jour, auj).to_uppercase(), fb(11.0), t.discret);
         let plus_ancien = self.jours.iter().any(|d| d.0 < jour);
-        if fleche(ui, pos2(lx + 12.0, cy), Icon::ChevronLeft, plus_ancien, "jour<", tr!("Jour précédent (←)")) {
+        if fleche(ui, pos2(tj.right() + 16.0, cy), Icon::ChevronLeft, plus_ancien, "jour<", tr!("Jour précédent (←)")) {
             self.changer_jour(true);
         }
-        let t = texte(ui, pos2(lx + 32.0, cy), Align2::LEFT_CENTER, &cartes::titre_jour(jour, auj), fb(15.0), p.text);
-        if fleche(ui, pos2(t.right() + 18.0, cy), Icon::ChevronRight, jour < auj, "jour>", tr!("Jour suivant (→)")) {
+        if fleche(ui, pos2(tj.right() + 38.0, cy), Icon::ChevronRight, jour < auj, "jour>", tr!("Jour suivant (→)")) {
             self.changer_jour(false);
         }
         // jours récents cliquables, avec leur nombre d'entrées (de droite à gauche)
         let mut x = rx;
-        let min_x = t.right() + 48.0;
+        let min_x = tj.right() + 70.0;
         let mut recents: Vec<(chrono::NaiveDate, usize)> = self.jours.iter().take(8).copied().collect();
         if recents.first().is_none_or(|d| d.0 != auj) {
             recents.insert(0, (auj, 0));
@@ -279,34 +337,36 @@ impl App {
         let mut places = Vec::new();
         for (d, n) in &recents {
             let lab = cartes::jour_pastille(*d, auj);
-            let w = ui.painter().layout_no_wrap(lab.clone(), f(12.5), p.text).size().x + ui.painter().layout_no_wrap(n.to_string(), f(11.5), p.muted).size().x + 28.0;
+            let w = ui.painter().layout_no_wrap(lab.clone(), fb(12.0), p.text).size().x + ui.painter().layout_no_wrap(n.to_string(), f(11.0), p.muted).size().x + 26.0;
             if x - w < min_x {
                 break;
             }
             x -= w;
-            places.push((Rect::from_min_size(pos2(x, cy - 13.0), vec2(w, 26.0)), *d, *n, lab));
-            x -= 6.0;
+            places.push((Rect::from_min_size(pos2(x, cy - 12.0), vec2(w, 24.0)), *d, *n, lab));
+            x -= 4.0;
         }
         for (r, d, n, lab) in places {
             let on = d == jour;
             let resp = ui.interact(r, Id::unique(("jour", d)), Sense::click());
-            let fg = if on || resp.hovered() { p.text } else { p.muted };
-            texte(ui, pos2(r.left() + 10.0, r.center().y), Align2::LEFT_CENTER, &lab, if on { fb(12.5) } else { f(12.5) }, fg);
-            texte(ui, pos2(r.right() - 10.0, r.center().y), Align2::RIGHT_CENTER, &n.to_string(), f(11.5), p.muted);
             if on {
-                ui.painter().hline(r.left() + 10.0..=r.right() - 10.0, r.bottom(), Stroke::new(2.0, p.accent));
+                ui.painter().rect_filled(r, cr(12.0), t.pastille);
+            } else {
+                anim::fond(ui, r, &resp, false, t.puce, t.puce, cr(12.0));
             }
+            let fg = if on || resp.hovered() { p.text } else { t.discret };
+            texte(ui, pos2(r.left() + 10.0, r.center().y), Align2::LEFT_CENTER, &lab, if on { fb(12.0) } else { f(12.0) }, fg);
+            texte(ui, pos2(r.right() - 10.0, r.center().y), Align2::RIGHT_CENTER, &n.to_string(), f(11.0), t.discret);
             if resp.clicked() {
                 self.jour_vu = (d != auj).then_some(d);
             }
         }
-        cy + 14.0
     }
 
     /// Cartes en colonnes (une section par jour), dans une zone qui défile. Seules les cartes
     /// visibles sont dessinées : le placement ne dépend que des hauteurs, connues d'avance.
     fn cartes(&mut self, ui: &mut Ui) {
         let p = self.pal;
+        let t = self.tons();
         self.rows.clear();
         if self.store.is_none() {
             return;
@@ -314,17 +374,17 @@ impl App {
         if self.results.is_empty() {
             let auj = chrono::Local::now().date_naive();
             let msg = if !self.query.trim().is_empty() {
-                tr!("Aucun résultat.")
+                tr!("Aucun résultat")
             } else if self.store.as_ref().is_some_and(|s| s.entries.is_empty()) {
-                tr!("Rien encore : copiez quelque chose.")
+                tr!("Historique vide")
             } else if self.jour_vu.is_none() && self.filter != 5 && self.jours.first().is_none_or(|d| d.0 != auj) {
-                tr!("Rien de copié aujourd'hui. ← pour les jours précédents.")
+                tr!("Rien aujourd'hui")
             } else {
-                tr!("Rien ici.")
+                tr!("Rien ici")
             };
             let r = texte(ui, ui.max_rect().center_top() + vec2(0.0, 60.0), Align2::CENTER_CENTER, msg, f(14.0), p.muted);
             if self.hab.avec_image() {
-                self.hab.marquer(ui.ctx(), r.expand2(vec2(14.0, 8.0)), 6.0);
+                self.hab.marquer(ui.ctx(), r.expand2(vec2(14.0, 8.0)), 8.0);
             }
             return;
         }
@@ -347,9 +407,9 @@ impl App {
             for (k, (c, cy)) in pos.into_iter().enumerate() {
                 places[a + k] = Rect::from_min_size(pos2(c as f32 * (cw + ECART), y + cy), vec2(cw, hauts[k]));
             }
-            y += total + 22.0;
+            y += total + 24.0;
         }
-        let total = (y - 22.0).max(0.0) + 8.0;
+        let total = (y - 24.0).max(0.0) + 12.0;
         let mut clic = None;
         let mut double = None;
         let mut glisse = None;
@@ -364,8 +424,7 @@ impl App {
                 ui.scroll_to_rect(r, None);
             }
             for (ty, d) in &titres {
-                let t = if groupe { cartes::titre_jour(*d, auj).to_uppercase() } else { String::new() };
-                let r = texte(ui, pos2(zone.left(), zone.top() + ty + 10.0), Align2::LEFT_CENTER, &t, fb(11.0), p.muted);
+                let r = texte(ui, pos2(zone.left(), zone.top() + ty + 6.0), Align2::LEFT_CENTER, &cartes::titre_jour(*d, auj).to_uppercase(), fb(11.0), t.discret);
                 if self.hab.avec_image() {
                     self.hab.marquer(ui.ctx(), r.expand2(vec2(8.0, 4.0)).intersect(ui.clip_rect()), 4.0);
                 }
@@ -373,12 +432,12 @@ impl App {
             let vis = ui.clip_rect();
             for (i, base) in places.iter().enumerate() {
                 let base = base.translate(o);
-                if !base.expand(8.0).intersects(vis) {
+                if !base.expand(16.0).intersects(vis) {
                     continue;
                 }
                 let id = self.results[i];
                 let resp = ui.interact(base, Id::unique(("carte", id)), Sense::click_and_drag());
-                let lift = anim::soulever(ui, &resp, 2.0);
+                let lift = anim::soulever(ui, &resp, 3.0);
                 let r = base.translate(vec2(0.0, lift));
                 let hov = anim::t(ui.ctx(), resp.id.with("b"), resp.hovered());
                 let sel = i == self.sel || self.multi.contains(&id);
@@ -389,14 +448,17 @@ impl App {
                 self.carte(ui, i, r, sel, hov);
                 // agrandir : petit bouton au survol (ou sur la carte choisie)
                 if resp.hovered() || i == self.sel {
-                    let b = Rect::from_min_size(pos2(r.right() - 62.0, r.top() + 9.0), vec2(22.0, 20.0));
+                    let b = Rect::from_center_size(pos2(r.right() - if i < 9 { 56.0 } else { 26.0 }, r.top() + 19.0), vec2(22.0, 20.0));
                     let rb = ui.interact(b, Id::unique(("agrandir", id)), Sense::click()).on_hover_text(tr!("Ouvrir en grand (Espace)"));
                     anim::fond(ui, b, &rb, false, p.hover_bg, p.hover_bg, cr(5.0));
-                    icons::paint(ui.painter(), b.shrink(4.0), Icon::Fullscreen, if rb.hovered() { p.accent } else { p.muted });
+                    icone(ui, b.center(), 12.0, Icon::Fullscreen, if rb.hovered() { p.accent } else { t.discret });
                     if rb.clicked() {
                         agrandir = Some(i);
                         continue;
                     }
+                }
+                if self.infos[i].0 == Genre::Secret && !self.revealed.contains(&id) {
+                    resp.clone().on_hover_text(tr!("Révéler : Ctrl+R"));
                 }
                 if resp.drag_started() {
                     glisse = Some(id);
@@ -448,20 +510,26 @@ impl App {
     /// Une carte : en-tête (genre, heure, numéro Alt+n), puis le contenu selon le genre.
     fn carte(&mut self, ui: &Ui, i: usize, r: Rect, sel: bool, hov: f32) {
         let p = self.pal;
+        let t = self.tons();
+        let image = self.hab.avec_image();
         let (g, _, d, pos) = self.infos[i];
         let Some(st) = self.store.as_ref() else { return };
         let Some(e) = st.entries.get(pos) else { return };
-        let (fill, bord) = self.fond_carte(sel, hov);
-        ui.painter().rect(r, cr(RAYON), fill, bord, StrokeKind::Inside);
+        if !image {
+            ombre(ui, r, RAYON, 16, 6, Color32::BLACK.gamma_multiply(if p.dark { 0.3 + 0.2 * hov } else { 0.06 + 0.06 * hov }));
+        }
+        let bord = if sel { Stroke::new(1.5, p.accent) } else { Stroke::new(1.0, theme::blend(t.lisere, p.accent.gamma_multiply(0.6), hov)) };
+        ui.painter().rect(r, cr(RAYON), theme::blend(t.carte, t.carte_survol, hov), bord, StrokeKind::Inside);
         // en-tête
         let hy = r.top() + 20.0;
-        icons::paint(ui.painter(), Rect::from_center_size(pos2(r.left() + 22.0, hy), vec2(15.0, 15.0)), icone_genre(g), p.accent);
-        texte(ui, pos2(r.left() + 38.0, hy), Align2::LEFT_CENTER, nom_carte(g, e), fb(12.0), p.text);
-        let mut qx = r.right() - 14.0;
+        icone(ui, pos2(r.left() + 22.0, hy), 15.0, icone_genre(g), p.accent);
+        texte(ui, pos2(r.left() + 38.0, hy), Align2::LEFT_CENTER, nom_carte(g, e), fb(12.0), t.libelle);
         if i < 9 {
-            let b = texte(ui, pos2(r.right() - 14.0, hy), Align2::RIGHT_CENTER, &(i + 1).to_string(), fb(12.0), p.muted);
-            qx = b.left() - 10.0;
+            let b = Rect::from_min_size(pos2(r.right() - 34.0, r.top() + 10.0), vec2(24.0, 18.0));
+            ui.painter().rect_filled(b, cr(5.0), t.pastille);
+            texte(ui, b.center(), Align2::CENTER_CENTER, &(i + 1).to_string(), fb(11.0), p.muted);
         }
+        let qx = if i < 9 { r.right() - 44.0 } else { r.right() - 14.0 };
         let auj = chrono::Local::now().date_naive();
         let quand = if d == auj {
             tr!("il y a {t}", t = socle::ui::ago((now() - e.t) as f32))
@@ -469,50 +537,50 @@ impl App {
             chrono::DateTime::from_timestamp(e.t, 0).map(|t| t.with_timezone(&chrono::Local).format("%H:%M").to_string()).unwrap_or_default()
         };
         // le bouton « agrandir » prend la place de l'heure au survol
-        if !(hov > 0.01 || i == self.sel) {
-            let q = texte(ui, pos2(qx, hy), Align2::RIGHT_CENTER, &quand, f(11.5), p.muted);
-            if e.pinned {
-                icons::paint(ui.painter(), Rect::from_center_size(pos2(q.left() - 10.0, hy), vec2(13.0, 13.0)), Icon::Pin, p.accent);
-            }
-        } else if e.pinned {
-            icons::paint(ui.painter(), Rect::from_center_size(pos2(r.right() - 72.0, hy), vec2(13.0, 13.0)), Icon::Pin, p.accent);
+        let ouvert = hov > 0.01 || i == self.sel;
+        let q = if ouvert { Rect::from_center_size(pos2(qx - 12.0, hy), vec2(22.0, 20.0)) } else { texte(ui, pos2(qx, hy), Align2::RIGHT_CENTER, &quand, f(11.5), if e.pinned { p.accent } else { t.discret }) };
+        if e.pinned {
+            icone(ui, pos2(q.left() - 12.0, hy), 13.0, Icon::Pin, p.accent);
         }
         let body = Rect::from_min_max(pos2(r.left() + 16.0, r.top() + 38.0), pos2(r.right() - 16.0, r.bottom() - 12.0));
         let revele = self.revealed.contains(&e.id);
         let q = self.query.trim();
-        let mono = |t: f32| FontId::monospace(t);
+        let clair = p.text;
         // texte sur `lignes` lignes au plus, surligné pendant une recherche (sur une ligne)
-        let paragraphe = |ui: &Ui, pos: Pos2, t: &str, taille: f32, lignes: usize| {
+        let paragraphe = |ui: &Ui, pos: Pos2, s: &str, taille: f32, lignes: usize| {
             if !q.is_empty() {
-                let gal = socle::ui::highlighted(ui, &super::one_line(t), q, f(taille), p.text, p.accent, body.width());
-                ui.painter().galley(pos, gal, p.text);
+                let gal = socle::ui::highlighted(ui, &super::one_line(s), q, f(taille), clair, p.accent, body.width());
+                ui.painter().galley(pos, gal, clair);
                 return;
             }
-            let court: String = super::one_line(t).chars().take(400).collect();
-            let mut job = egui::text::LayoutJob::simple(court, f(taille), p.text, body.width());
+            let court: String = super::one_line(s).chars().take(400).collect();
+            let mut job = egui::text::LayoutJob::simple(court, f(taille), clair, body.width());
             job.wrap.max_rows = lignes;
             job.wrap.break_anywhere = false;
             let gal = ui.painter().layout_job(job);
-            ui.painter().galley(pos, gal, p.text);
+            ui.painter().galley(pos, gal, clair);
         };
         match g {
             Genre::Lien => {
                 let dom = cartes::domaine(&e.text);
-                let gd = socle::ui::trunc(ui, dom, fb(12.5), p.muted, body.width());
-                ui.painter().galley(pos2(body.left(), body.top() + 11.0 - gd.size().y / 2.0), gd, p.muted);
-                paragraphe(ui, pos2(body.left(), body.top() + 28.0), &e.text, 13.5, 2);
+                let c = pos2(body.left() + 9.0, body.top() + 12.0);
+                ui.painter().circle_filled(c, 9.0, t.pastille);
+                let initiale = dom.trim_start_matches("www.").chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+                texte(ui, c, Align2::CENTER_CENTER, &initiale, fb(11.0), p.accent);
+                let gd = socle::ui::trunc(ui, dom, f(12.5), p.muted, body.width() - 26.0);
+                ui.painter().galley(pos2(body.left() + 26.0, c.y - gd.size().y / 2.0), gd, p.muted);
+                paragraphe(ui, pos2(body.left(), body.top() + 28.0), &e.text, 14.0, 2);
             }
             Genre::Commande => {
-                let cb = Rect::from_min_size(body.min + vec2(0.0, 2.0), vec2(body.width(), 32.0));
-                ui.painter().rect_filled(cb, cr(8.0), if self.hab.avec_image() { p.soft } else { p.code });
-                let coul = p.text;
-                let t = e.text.trim();
-                let t = t.strip_prefix("$ ").unwrap_or(t);
-                let gal = socle::ui::trunc(ui, &format!("$ {t}"), mono(12.5), coul, cb.width() - 20.0);
-                ui.painter().galley(pos2(cb.left() + 10.0, cb.center().y - gal.size().y / 2.0), gal, coul);
+                let cb = Rect::from_min_size(body.min, vec2(body.width(), 34.0));
+                ui.painter().rect_filled(cb, cr(8.0), t.code);
+                let s = e.text.trim();
+                let s = s.strip_prefix("$ ").unwrap_or(s);
+                let gal = socle::ui::trunc(ui, &format!("$ {s}"), mono(12.5), t.code_texte, cb.width() - 20.0);
+                ui.painter().galley(pos2(cb.left() + 10.0, cb.center().y - gal.size().y / 2.0), gal, t.code_texte);
             }
             Genre::Image => {
-                let ir = Rect::from_min_size(body.min, vec2(body.width(), 118.0));
+                let ir = Rect::from_min_size(body.min, vec2(body.width(), 124.0));
                 let thumb = if let Some(t) = self.thumbs.get(&e.id) {
                     t.clone()
                 } else {
@@ -521,9 +589,9 @@ impl App {
                     None
                 };
                 match thumb {
-                    Some(t) => {
+                    Some(tex) => {
                         // rognée au format de la carte
-                        let s = t.size_vec2();
+                        let s = tex.size_vec2();
                         let (ra, ta) = (ir.width() / ir.height(), s.x / s.y);
                         let uv = if ta > ra {
                             let w = ra / ta;
@@ -532,22 +600,22 @@ impl App {
                             let h = ta / ra;
                             Rect::from_min_max(pos2(0.0, 0.5 - h / 2.0), pos2(1.0, 0.5 + h / 2.0))
                         };
-                        egui::Image::new((t.id(), ir.size())).uv(uv).corner_radius(cr(4.0)).paint_at(ui, ir);
+                        egui::Image::new((tex.id(), ir.size())).uv(uv).corner_radius(cr(10.0)).paint_at(ui, ir);
                     }
                     None => {
-                        ui.painter().rect_filled(ir, cr(4.0), p.soft);
-                        icons::paint(ui.painter(), Rect::from_center_size(ir.center(), vec2(26.0, 26.0)), Icon::Image, p.muted);
+                        ui.painter().rect_filled(ir, cr(10.0), t.pastille);
+                        icone(ui, ir.center(), 26.0, Icon::Image, p.muted);
                     }
                 }
-                let ly = ir.bottom() + 15.0;
-                texte(ui, pos2(body.left(), ly), Align2::LEFT_CENTER, &format!("{} × {}", e.w, e.h), f(12.0), p.muted);
+                texte(ui, pos2(body.left(), ir.bottom() + 14.0), Align2::LEFT_CENTER, &format!("{} × {}", e.w, e.h), f(12.5), p.muted);
                 if !e.text.trim().is_empty() {
-                    texte(ui, pos2(body.right(), ly), Align2::RIGHT_CENTER, tr!("texte reconnu"), f(12.0), p.muted);
+                    let pr = Rect::from_min_size(pos2(body.right() - 98.0, ir.bottom() + 5.0), vec2(98.0, 20.0));
+                    ui.painter().rect_filled(pr, cr(10.0), t.pastille);
+                    texte(ui, pr.center(), Align2::CENTER_CENTER, tr!("texte reconnu"), f(11.0), p.accent);
                 }
             }
             Genre::Secret if !revele => {
-                texte(ui, pos2(body.left(), body.top() + 10.0), Align2::LEFT_CENTER, "••••••••••••••••", fb(15.0), p.muted);
-                texte(ui, pos2(body.left(), body.top() + 31.0), Align2::LEFT_CENTER, tr!("Secret masqué · Ctrl+R révéler"), f(12.0), p.muted);
+                texte(ui, pos2(body.left(), body.top() + 12.0), Align2::LEFT_CENTER, "••••••••••••••••", fb(16.0), t.discret);
             }
             Genre::Secret | Genre::Texte => paragraphe(ui, body.min, &e.text, 14.0, if r.height() > 100.0 { 3 } else { 2 }),
             Genre::Fichier => {
@@ -557,46 +625,53 @@ impl App {
                 let chemin = std::path::Path::new(premier);
                 let nom = chemin.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| premier.to_string());
                 let dossier = chemin.parent().map(|d| d.display().to_string()).unwrap_or_default();
-                icons::paint(ui.painter(), Rect::from_center_size(pos2(body.left() + 11.0, body.top() + 16.0), vec2(22.0, 22.0)), icone_fichier(&nom), p.accent);
-                let gn = if q.is_empty() { socle::ui::trunc(ui, &nom, fb(13.5), p.text, body.width() - 32.0) } else { socle::ui::highlighted(ui, &nom, q, fb(13.5), p.text, p.accent, body.width() - 32.0) };
-                ui.painter().galley(pos2(body.left() + 32.0, body.top() + 8.0 - gn.size().y / 2.0), gn, p.text);
+                let ic = icone_fichier(&nom);
+                icone(ui, pos2(body.left() + 12.0, body.top() + 16.0), 22.0, ic, if ic == Icon::Pdf { t.pdf } else { p.accent });
+                let gn = if q.is_empty() { socle::ui::trunc(ui, &nom, fb(13.5), clair, body.width() - 32.0) } else { socle::ui::highlighted(ui, &nom, q, fb(13.5), clair, p.accent, body.width() - 32.0) };
+                ui.painter().galley(pos2(body.left() + 32.0, body.top() + 8.0 - gn.size().y / 2.0), gn, clair);
                 let sous = if autres > 0 { format!("{dossier}  ·  {}", tr!("+{n} autre|+{n} autres", n = autres)) } else { dossier };
-                let gd = socle::ui::trunc(ui, &sous, f(12.0), p.muted, body.width() - 32.0);
-                ui.painter().galley(pos2(body.left() + 32.0, body.top() + 27.0 - gd.size().y / 2.0), gd, p.muted);
+                let gd = socle::ui::trunc(ui, &sous, f(12.0), t.discret, body.width() - 32.0);
+                ui.painter().galley(pos2(body.left() + 32.0, body.top() + 27.0 - gd.size().y / 2.0), gd, t.discret);
             }
             Genre::Json => {
-                let vert = p.text;
                 for (j, l) in cartes::json_lignes(&e.text, 4).iter().enumerate() {
                     let accolade = matches!(l.trim(), "{" | "}" | "[" | "]" | "}," | "],");
-                    let gal = socle::ui::trunc(ui, l, mono(12.5), if accolade { p.muted } else { vert }, body.width());
-                    ui.painter().galley(pos2(body.left(), body.top() + j as f32 * 18.0), gal, vert);
+                    let c = if accolade { p.muted } else { t.json };
+                    let gal = socle::ui::trunc(ui, l, mono(12.5), c, body.width());
+                    ui.painter().galley(pos2(body.left(), body.top() + 8.0 + j as f32 * 18.0 - gal.size().y / 2.0), gal, c);
                 }
             }
         }
     }
 
-    /// Ligne de raccourcis, état de l'enregistrement et messages.
+    /// Pied : message (toast) ou sélection multiple à gauche, état de l'enregistrement à droite.
     fn pied(&mut self, ui: &mut Ui, s: Rect) {
         let p = self.pal;
         let y = s.bottom() - 18.0;
         let (lx, rx) = (s.left() + MARGE, s.right() - MARGE);
-        let etat = if self.paused { (tr!("enregistrement en pause"), p.del) } else { (tr!("enregistrement actif"), p.muted) };
-        let er = texte(ui, pos2(rx, y), Align2::RIGHT_CENTER, etat.0, f(12.0), etat.1);
-        let mut x = er.left() - 14.0;
+        let image = self.hab.avec_image();
+        let (etat, coul) = if self.paused { (tr!("● en pause"), p.del) } else { (tr!("● enregistrement actif"), p.add) };
+        let er = texte(ui, pos2(rx, y), Align2::RIGHT_CENTER, etat, f(12.0), coul);
+        if image {
+            self.hab.marquer(ui.ctx(), er.expand2(vec2(10.0, 5.0)), 8.0);
+        }
+        let mut x = er.left() - 20.0;
         if self.multi.len() > 1 {
             let m = texte(ui, pos2(x, y), Align2::RIGHT_CENTER, &tr!("{n} sélectionnée|{n} sélectionnées", n = self.multi.len()), fb(12.0), p.accent);
-            x = m.left() - 14.0;
+            if image {
+                self.hab.marquer(ui.ctx(), m.expand2(vec2(10.0, 5.0)), 8.0);
+            }
+            x = m.left() - 20.0;
         }
-        // message (toast) à gauche de l'état, sinon les raccourcis
         if self.toasts.current().is_some() {
             let zone = Rect::from_min_max(pos2(lx, y - 12.0), pos2(x, y + 12.0));
+            if image {
+                self.hab.marquer(ui.ctx(), zone.expand2(vec2(10.0, 2.0)), 8.0);
+            }
             ui.scope_builder(egui::UiBuilder::new().max_rect(zone).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| self.toasts.ui(ui, &p));
-        } else {
-            let aide = tr!("Entrée copier · Espace agrandir · Alt+1…9 copier la carte · ← → jours · glisser vers une appli · Ctrl+P épingler · Suppr · Ctrl+K commandes · F1 aide");
-            let g = socle::ui::trunc(ui, aide, f(12.0), p.muted, x - lx);
-            ui.painter().galley(pos2(lx, y - g.size().y / 2.0), g, p.muted);
         }
     }
+
 
     pub(super) fn keys(&mut self, ctx: &egui::Context) {
         let n = self.results.len();
@@ -716,10 +791,10 @@ impl App {
             egui::Frame::new()
                 .fill(op.surface)
                 .stroke(Stroke::new(1.0, op.border))
-                .corner_radius(cr(10.0))
-                .inner_margin(egui::Margin::same(22))
+                .corner_radius(cr(18.0))
+                .inner_margin(egui::Margin::same(24))
                 .show(ui, |ui| {
-                    let inner = pr.shrink(22.0);
+                    let inner = pr.shrink(24.0);
                     ui.set_min_size(inner.size());
                     ui.set_max_size(inner.size());
                     self.contenu_detail(ui, &e, g, inner);
@@ -730,11 +805,11 @@ impl App {
     fn contenu_detail(&mut self, ui: &mut Ui, e: &Entry, g: Genre, r: Rect) {
         let p = self.opaque;
         // titre et méta
-        let titre = texte(ui, pos2(r.left(), r.top() + 16.0), Align2::LEFT_CENTER, nom_carte(g, e), FontId::new(26.0, theme::display()), p.text);
-        icons::paint(ui.painter(), Rect::from_center_size(pos2(titre.right() + 18.0, r.top() + 16.0), vec2(20.0, 20.0)), icone_genre(g), p.accent);
-        let fermer = Rect::from_center_size(pos2(r.right() - 14.0, r.top() + 14.0), vec2(28.0, 28.0));
+        let titre = texte(ui, pos2(r.left(), r.top() + 8.0), Align2::LEFT_CENTER, nom_carte(g, e), FontId::new(26.0, theme::display()), p.text);
+        icone(ui, pos2(titre.right() + 18.0, r.top() + 8.0), 20.0, icone_genre(g), p.accent);
+        let fermer = Rect::from_center_size(pos2(r.right() - 14.0, r.top() + 8.0), vec2(28.0, 28.0));
         let rf = ui.interact(fermer, Id::unique("detail-fermer"), Sense::click()).on_hover_text(tr!("Fermer (Échap)"));
-        anim::fond(ui, fermer, &rf, false, p.hover_bg, p.hover_bg, cr(8.0));
+        anim::fond(ui, fermer, &rf, false, p.hover_bg, p.hover_bg, cr(14.0));
         icons::paint(ui.painter(), fermer.shrink(7.0), Icon::Close, p.muted);
         if rf.clicked() {
             self.detail = false;
@@ -748,18 +823,18 @@ impl App {
         if !taille.is_empty() {
             meta += &format!("  ·  {taille}");
         }
-        texte(ui, pos2(r.left(), r.top() + 46.0), Align2::LEFT_CENTER, &meta, f(12.5), p.muted);
+        texte(ui, pos2(r.left(), r.top() + 36.0), Align2::LEFT_CENTER, &meta, f(12.5), p.muted);
 
-        let corps = Rect::from_min_max(pos2(r.left(), r.top() + 66.0), pos2(r.right(), r.bottom() - 54.0));
+        let corps = Rect::from_min_max(pos2(r.left(), r.top() + 58.0), pos2(r.right(), r.bottom() - 54.0));
         let revele = self.revealed.contains(&e.id);
         ui.scope_builder(egui::UiBuilder::new().max_rect(corps).layout(egui::Layout::top_down(egui::Align::Min)), |ui| match e.kind {
             Kind::Image => self.corps_image(ui, e, corps),
             _ if e.secret && !revele => {
                 ui.add_space(20.0);
-                ui.label(egui::RichText::new(tr!("•••••••••••••••• — secret masqué. Ctrl+R ou l'œil pour l'afficher.")).color(p.muted));
+                ui.label(egui::RichText::new("••••••••••••••••").size(16.0).color(p.muted));
             }
             _ => {
-                egui::Frame::new().fill(p.code).corner_radius(cr(12.0)).inner_margin(egui::Margin::same(14)).show(ui, |ui| {
+                egui::Frame::new().fill(p.code).corner_radius(cr(14.0)).inner_margin(egui::Margin::same(16)).show(ui, |ui| {
                     ui.set_min_size(ui.available_size());
                     egui::ScrollArea::both().id_salt("detail-texte").auto_shrink([false, false]).show(ui, |ui| {
                         let shown: String = e.text.chars().take(100_000).collect();
@@ -798,21 +873,19 @@ impl App {
             if e.secret && bouton(ui, &p, Icon::Eye, if self.revealed.contains(&e.id) { tr!("Masquer") } else { tr!("Révéler") }, false, false).clicked() {
                 cmd = Some("reveler");
             }
-            if e.kind == Kind::Image && !e.text.trim().is_empty() && bouton(ui, &p, Icon::TextFile, tr!("Copier le texte"), false, false).on_hover_text("Ctrl+Maj+C").clicked() {
+            if e.kind == Kind::Image && !e.text.trim().is_empty() && bouton(ui, &p, Icon::TextFile, tr!("Copier le texte (Ctrl+Maj+C)"), false, false).clicked() {
                 cmd = Some("ocr");
             }
-            let look = icons::Look::tool(&p);
-            if App::file_of(e).is_some() && icons::button(ui, Icon::Folder, 34.0, look, tr!("Afficher dans l'explorateur (Ctrl+E)")).clicked() {
+            if App::file_of(e).is_some() && bouton(ui, &p, Icon::Folder, tr!("Afficher dans l'explorateur (Ctrl+E)"), false, false).clicked() {
                 cmd = Some("explorer");
             }
-            if icons::button(ui, Icon::Pin, 34.0, if self.on_top { icons::Look::active(&p) } else { look }, tr!("Garder au premier plan (Ctrl+T)")).clicked() {
-                cmd = Some("premier_plan");
-            }
-            if icons::button(ui, Icon::Trash, 34.0, look, tr!("Supprimer (Suppr)")).clicked() {
-                cmd = Some("supprimer");
-            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(egui::RichText::new(tr!("Entrée copier · ↑↓ entrée voisine · Échap fermer")).size(12.0).color(p.muted));
+                if bouton(ui, &p, Icon::Trash, tr!("Supprimer (Suppr)"), false, false).clicked() {
+                    cmd = Some("supprimer");
+                }
+                if bouton(ui, &p, Icon::Pin, tr!("Garder au premier plan (Ctrl+T)"), false, self.on_top).clicked() {
+                    cmd = Some("premier_plan");
+                }
             });
         });
         if let Some(c) = cmd {
@@ -842,10 +915,10 @@ impl App {
                 let s = tex.size_vec2();
                 let k = (zone.width() / s.x).min(zone.height() / s.y).min(1.0);
                 let ir = Rect::from_min_size(pos2(zone.center().x - s.x * k / 2.0, zone.top()), s * k);
-                egui::Image::new((tex.id(), ir.size())).corner_radius(cr(4.0)).paint_at(ui, ir);
+                egui::Image::new((tex.id(), ir.size())).corner_radius(cr(14.0)).paint_at(ui, ir);
             }
             None => {
-                ui.painter().rect_filled(zone, cr(12.0), p.soft);
+                ui.painter().rect_filled(zone, cr(14.0), p.soft);
             }
         }
         if ocr_h > 0.0 {
@@ -853,7 +926,13 @@ impl App {
             ui.painter().rect_filled(or, cr(12.0), p.code);
             texte(ui, pos2(or.left() + 16.0, or.top() + 18.0), Align2::LEFT_CENTER, tr!("TEXTE RECONNU"), fb(10.5), p.muted);
             if texte_ocr {
-                texte(ui, pos2(or.right() - 16.0, or.top() + 18.0), Align2::RIGHT_CENTER, tr!("Ctrl+Maj+C copier le texte"), f(11.5), p.accent);
+                let cb = Rect::from_center_size(pos2(or.right() - 22.0, or.top() + 18.0), vec2(24.0, 22.0));
+                let rcb = ui.interact(cb, Id::unique("ocr-copier"), Sense::click()).on_hover_text(tr!("Copier le texte (Ctrl+Maj+C)"));
+                anim::fond(ui, cb, &rcb, false, p.hover_bg, p.hover_bg, cr(6.0));
+                icone(ui, cb.center(), 14.0, Icon::Copy, p.accent);
+                if rcb.clicked() {
+                    self.run_command("ocr");
+                }
                 let tr_ = Rect::from_min_max(pos2(or.left() + 16.0, or.top() + 34.0), pos2(or.right() - 16.0, or.bottom() - 10.0));
                 ui.scope_builder(egui::UiBuilder::new().max_rect(tr_), |ui| {
                     egui::ScrollArea::vertical().id_salt("ocr").auto_shrink([false, false]).show(ui, |ui| {
@@ -861,25 +940,36 @@ impl App {
                     });
                 });
             } else {
-                texte(ui, pos2(or.left() + 16.0, or.top() + 46.0), Align2::LEFT_CENTER, tr!("Lecture du texte en cours…"), f(12.5), p.muted);
+                texte(ui, pos2(or.left() + 16.0, or.top() + 46.0), Align2::LEFT_CENTER, tr!("Lecture…"), f(12.5), p.muted);
             }
         }
     }
 
-    /// Fenêtre « Apparence » (onglet commun du socle) : fond, flou, accent, animations. Déposer
-    /// une image sur la fenêtre n'est pris qu'ici (ailleurs, un dépôt pourrait venir d'une carte
-    /// glissée depuis Mémoire elle-même, dont l'image est privée).
+    /// Fenêtre « Réglages » : l'onglet Apparence commun du socle (thème, fond, opacité, accent,
+    /// animations), puis la fenêtre. Déposer une image sur la fenêtre n'est pris qu'ici (ailleurs,
+    /// un dépôt pourrait venir d'une carte glissée depuis Mémoire elle-même, dont l'image est privée).
     fn draw_apparence(&mut self, ctx: &egui::Context) {
         let op = self.opaque;
         let m = socle::ui::modal(ctx, "apparence", &op, 660.0, 40.0, |ui| {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.add_space(8.0);
-                ui.label(egui::RichText::new(tr!("Apparence")).font(FontId::new(22.0, theme::display())).color(op.text));
+                ui.label(egui::RichText::new(tr!("Réglages")).font(FontId::new(22.0, theme::display())).color(op.text));
             });
             ui.add_space(10.0);
             egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 0)).show(ui, |ui| {
                 self.hab.reglages(ui); // thème (sombre, clair, comme Windows) en premier
+                ui.add_space(14.0);
+                ui.label(egui::RichText::new(tr!("Fenêtre")).size(theme::taille::TITRE).strong());
+                ui.add_space(4.0);
+                let mut focus = self.s.fermer_perte_focus;
+                if ui.checkbox(&mut focus, tr!("Fermer en perdant le focus")).changed() {
+                    self.run_command("fermer_focus");
+                }
+                let mut copie = self.s.fermer_apres_copie;
+                if ui.checkbox(&mut copie, tr!("Fermer après une copie")).changed() {
+                    self.run_command("fermer_copie");
+                }
             });
         });
         if m.close {

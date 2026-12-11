@@ -54,6 +54,9 @@ struct Runner {
     start_hidden: bool,
     /// cachée par perte du focus : un clic sur l'icône juste après doit fermer, pas rouvrir
     hidden_at: Instant,
+    /// la fenêtre a le focus clavier ; sinon, depuis quand elle l'a perdu
+    focused: bool,
+    defocus_at: Instant,
     dragging: bool,
     trace_fait: bool,
     cree_a: Instant,
@@ -339,6 +342,10 @@ impl ApplicationHandler<UserEvent> for Runner {
         let surface = softbuffer::Surface::new(&context, window.clone()).expect("surface");
         let egui = egui_winit::State::new(self.ctx.clone(), egui::ViewportId::ROOT, &*window, Some(window.scale_factor() as f32), None, Some(8192));
         let renderer = EguiSoftwareRender::new(ColorFieldOrder::Bgra);
+        // captures de test au cadrage des maquettes (rendues à 1,25) : `MEMOIRE_ZOOM=1.25`
+        if let Some(z) = std::env::var("MEMOIRE_ZOOM").ok().filter(|_| test).and_then(|v| v.parse::<f32>().ok()) {
+            self.ctx.set_zoom_factor(z);
+        }
         if self.app.is_none() {
             let s: app::Settings = socle::settings::load(app::nom_reglages());
             let px = self.proxy.clone();
@@ -378,13 +385,17 @@ impl ApplicationHandler<UserEvent> for Runner {
                 }
                 self.hide();
             }
-            // comme Win+V : l'historique se ferme quand on clique ailleurs
-            WindowEvent::Focused(false) => {
-                let editing = self.app.as_ref().is_some_and(|a| a.editing());
-                let pinned = self.app.as_ref().is_some_and(|a| a.garde_ouverte());
-                if self.visible && !editing && !pinned && !self.dragging && !socle::testmode::enabled() && self.shown_at.elapsed().as_millis() > 300 {
-                    self.hide();
-                    self.hidden_at = Instant::now();
+            // l'historique reste ouvert quand on clique ailleurs, sauf option « fermer en perdant le focus » (comme Win+V)
+            WindowEvent::Focused(f) => {
+                self.focused = f;
+                if !f {
+                    self.defocus_at = Instant::now();
+                    let editing = self.app.as_ref().is_some_and(|a| a.editing());
+                    let ferme = self.app.as_ref().is_some_and(|a| a.ferme_au_focus());
+                    if self.visible && !editing && ferme && !self.dragging && !socle::testmode::enabled() && self.shown_at.elapsed().as_millis() > 300 {
+                        self.hide();
+                        self.hidden_at = Instant::now();
+                    }
                 }
             }
             WindowEvent::RedrawRequested => self.paint(),
@@ -421,7 +432,14 @@ impl ApplicationHandler<UserEvent> for Runner {
                 }
                 watch::Event::ShowHistory => {
                     if self.visible && !self.app.as_ref().is_some_and(|a| a.editing()) {
-                        self.hide();
+                        // ouverte : le raccourci ou l'icône la ferme si elle avait le focus (un clic
+                        // sur l'icône le lui prend juste avant) ; restée derrière d'autres fenêtres,
+                        // elle revient devant
+                        if self.focused || self.defocus_at.elapsed().as_millis() < 400 {
+                            self.hide();
+                        } else {
+                            self.focus();
+                        }
                     } else if self.hidden_at.elapsed().as_millis() < 400 {
                         // clic sur l'icône : la fenêtre vient de se cacher en perdant le focus, on la laisse fermée
                     } else {
@@ -598,7 +616,7 @@ fn main() {
     ctx.set_request_repaint_callback(move |info| {
         let _ = p2.send_event(UserEvent::RepaintAt(Instant::now() + info.delay));
     });
-    let mut runner = Runner { ctx, gfx: None, app: None, next_repaint: None, proxy, visible: false, shown_at: Instant::now(), capturing: false, start_hidden, hidden_at: Instant::now() - std::time::Duration::from_secs(5), dragging: false, trace_fait: false, cree_a: Instant::now() };
+    let mut runner = Runner { ctx, gfx: None, app: None, next_repaint: None, proxy, visible: false, shown_at: Instant::now(), capturing: false, start_hidden, hidden_at: Instant::now() - std::time::Duration::from_secs(5), focused: false, defocus_at: Instant::now() - std::time::Duration::from_secs(5), dragging: false, trace_fait: false, cree_a: Instant::now() };
     let _ = event_loop.run_app(&mut runner);
 }
 

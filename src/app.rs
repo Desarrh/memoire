@@ -41,6 +41,9 @@ pub struct Settings {
     pub dossier_captures: Option<String>,
     /// ancien comportement : la fenêtre se ferme après une copie
     pub fermer_apres_copie: bool,
+    /// comme Win+V : la fenêtre se ferme quand on clique ailleurs (faux : elle reste ouverte
+    /// jusqu'à Échap ou au raccourci)
+    pub fermer_perte_focus: bool,
     /// « fr », « en », ou vide = langue de Windows
     pub langue: String,
     /// fond (uni par défaut), accent, animations
@@ -64,6 +67,7 @@ impl Default for Settings {
             sombre: None,
             dossier_captures: None,
             fermer_apres_copie: false,
+            fermer_perte_focus: false,
             langue: String::new(),
             apparence: Default::default(),
         }
@@ -310,10 +314,11 @@ impl App {
         self.apparence = false;
     }
 
-    /// La fenêtre ne se cache pas en perdant le focus (premier plan, ou Apparence ouverte :
-    /// on va chercher une image dans l'explorateur pour la glisser).
-    pub fn garde_ouverte(&self) -> bool {
-        self.on_top || self.apparence
+    /// La fenêtre se cache en perdant le focus : seulement si l'option est choisie, et jamais au
+    /// premier plan ni pendant que les réglages sont ouverts (on va chercher une image dans
+    /// l'explorateur pour la glisser).
+    pub fn ferme_au_focus(&self) -> bool {
+        self.s.fermer_perte_focus && !self.on_top && !self.apparence
     }
 
     /// Couleurs de Mémoire à partir de celles de l'habillage : sombre chaud (brun nuit) au lieu
@@ -719,6 +724,8 @@ impl App {
             Command::new("aujourdhui", tr!("Revenir à aujourd'hui")).group(tr!("Jours")).icon(Icon::Clock),
             Command::new("premier_plan", if self.on_top { tr!("Ne plus garder au premier plan") } else { tr!("Garder la fenêtre au premier plan") }).group(tr!("Fenêtre")).keys("Ctrl+T").icon(Icon::Pin),
             Command::new("fermer_copie", if self.s.fermer_apres_copie { tr!("Garder la fenêtre ouverte après une copie") } else { tr!("Fermer la fenêtre après une copie") }).group(tr!("Mémoire")).icon(Icon::Settings),
+            Command::new("fermer_focus", if self.s.fermer_perte_focus { tr!("Ne plus fermer en perdant le focus") } else { tr!("Fermer en perdant le focus") }).group(tr!("Mémoire")).icon(Icon::Settings),
+            Command::new("reglages_fenetre", tr!("Réglages")).group(tr!("Mémoire")).icon(Icon::Settings),
             Command::new("capture", tr!("Nouvelle capture")).group(tr!("Capture")).keys(self.s.raccourci_capture.clone()).icon(Icon::Camera),
             Command::new("pause", if self.paused { tr!("Reprendre l'enregistrement") } else { tr!("Mettre l'enregistrement en pause") }).group(tr!("Mémoire")).icon(Icon::Pause),
             Command::new("theme", tr!("Basculer clair / sombre")).group(tr!("Mémoire")).icon(if self.pal.dark { Icon::Sun } else { Icon::Moon }),
@@ -779,8 +786,14 @@ impl App {
             "premier_plan" => {
                 self.on_top = !self.on_top;
                 self.out.topmost = Some(self.on_top);
-                self.toast(if self.on_top { tr!("Au premier plan : la fenêtre reste ouverte") } else { tr!("Premier plan désactivé") }, false);
+                self.toast(if self.on_top { tr!("Au premier plan") } else { tr!("Premier plan désactivé") }, false);
             }
+            "fermer_focus" => {
+                self.s.fermer_perte_focus = !self.s.fermer_perte_focus;
+                self.saver.touch();
+                self.toast(if self.s.fermer_perte_focus { tr!("Se ferme en perdant le focus") } else { tr!("Reste ouverte en perdant le focus") }, false);
+            }
+            "reglages_fenetre" => self.apparence = true,
             "fermer_copie" => {
                 self.s.fermer_apres_copie = !self.s.fermer_apres_copie;
                 self.saver.touch();

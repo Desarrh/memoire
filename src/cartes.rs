@@ -79,7 +79,7 @@ pub fn genre(e: &Entry) -> Genre {
 pub fn hauteur(g: Genre, e: &Entry) -> f32 {
     match g {
         Genre::Image => 196.0,
-        Genre::Lien => 116.0,
+        Genre::Lien => 124.0,
         Genre::Json => 132.0,
         Genre::Texte if e.text.len() > 60 || e.text.trim().contains('\n') => 120.0,
         _ => 88.0,
