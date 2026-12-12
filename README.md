@@ -27,8 +27,8 @@ The interface is available in **English** and **French**. It follows your Window
 
 ## Command line
 
-`Memoire.exe --chercher <query> --json [--max 20]` searches the history without opening a window (secrets are never listed), and `Memoire.exe --copier <id>` puts a result back on the clipboard.
+`Clip.exe --chercher <query> --json [--max 20]` searches the history without opening a window (secrets are never listed), and `Clip.exe --copier <id>` puts a result back on the clipboard.
 
-`Memoire.exe --stats-semaine --json [--semaine YYYY-MM-DD]` prints weekly counts (no content), for example `{"v":1,"debut":"2026-11-23","copies":12,"captures":3,"par_jour":[…]}`.
+`Clip.exe --stats-semaine --json [--semaine YYYY-MM-DD]` prints weekly counts (no content), for example `{"v":1,"debut":"2026-11-23","copies":12,"captures":3,"par_jour":[…]}`.
 
 Build: `cargo build --release`. GPL-3.0-or-later license.
