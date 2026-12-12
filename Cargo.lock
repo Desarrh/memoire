@@ -1251,7 +1251,7 @@ dependencies = [
 
 [[package]]
 name = "memoire"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "bytemuck",
  "chacha20poly1305",
@@ -2175,8 +2175,7 @@ dependencies = [
 
 [[package]]
 name = "socle"
-version = "0.4.0"
-source = "git+https://github.com/Desarrh/socle?tag=v0.4.0#b9e18f7f765b36e361c759717b285de072cd0fb7"
+version = "0.5.0"
 dependencies = [
  "egui",
  "image",
@@ -3261,7 +3260,3 @@ checksum = "27bc9d5b815bc103f142aa054f561d9187d191692ec7c2d1e2b4737f8dbd7296"
 dependencies = [
  "zune-core",
 ]
-
-[[patch.unused]]
-name = "socle"
-version = "0.4.1"

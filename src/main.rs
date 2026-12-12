@@ -82,7 +82,7 @@ fn data_dir() -> PathBuf {
     if let Some(d) = std::env::var_os("MEMOIRE_DIR") {
         return PathBuf::from(d);
     }
-    socle::paths::cache_dir("Memoire")
+    socle::paths::cache_dir(app::nom_reglages())
 }
 
 /// Thread de fond en priorité basse (OCR, encodage).
@@ -324,7 +324,7 @@ impl ApplicationHandler<UserEvent> for Runner {
         }
         let test = socle::testmode::enabled();
         let attrs = Window::default_attributes()
-            .with_title("Mémoire")
+            .with_title("Clip")
             .with_inner_size(LogicalSize::new(1120.0, 720.0))
             .with_min_inner_size(LogicalSize::new(520.0, 320.0))
             .with_window_icon(window_icon())
@@ -354,7 +354,7 @@ impl ApplicationHandler<UserEvent> for Runner {
             });
             let mut a = app::App::new(&self.ctx, s, data_dir(), wake);
             a.hwnd = hwnd;
-            if let Some(msg) = socle::crash::pending_toast("Memoire", "Mémoire") {
+            if let Some(msg) = socle::crash::pending_toast(app::nom_reglages(), "Clip") {
                 a.toast(msg, true);
             }
             if !test {
@@ -560,8 +560,11 @@ fn window_icon() -> Option<winit::window::Icon> {
 }
 
 fn main() {
-    socle::crash::install("Memoire", env!("CARGO_PKG_VERSION"));
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // ancien nom « Mémoire » : réglages et données déplacés vers « Clip » avant toute lecture
+    let cli = args.iter().any(|a| a == "--stats-semaine" || a == "--chercher" || a == "--copier");
+    let nom = *app::NOM.get_or_init(|| app::resoudre_nom(cli));
+    socle::crash::install(nom, env!("CARGO_PKG_VERSION"));
     // avant tout texte affiché, y compris par les commandes sans fenêtre
     let settings: app::Settings = socle::settings::load(app::nom_reglages());
     socle::i18n::init(&[("en", include_str!("../lang/en.txt"))], &settings.langue);
@@ -595,7 +598,7 @@ fn main() {
     if socle::testmode::enabled() {
         socle::testmode::low_priority();
     } else {
-        match socle::instance::start("Memoire", &args) {
+        match socle::instance::start(nom, &args) {
             socle::instance::Start::Forwarded => return,
             socle::instance::Start::Primary(i) => instance = Some(i),
             socle::instance::Start::Alone => {}

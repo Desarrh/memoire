@@ -211,7 +211,7 @@ impl App {
         let p = self.pal;
         let t = self.tons();
         let (lx, rx) = (s.left() + self.marge(), s.right() - self.marge());
-        let titre = texte(ui, pos2(lx, s.top() + 48.0), Align2::LEFT_CENTER, "Mémoire", FontId::new(34.0, theme::display()), p.text);
+        let titre = texte(ui, pos2(lx, s.top() + 48.0), Align2::LEFT_CENTER, "Clip", FontId::new(34.0, theme::display()), p.text);
         let n = self.store.as_ref().map_or(0, |s| s.entries.len());
         let c = texte(ui, pos2(titre.right() + 28.0, s.top() + 54.0), Align2::LEFT_CENTER, &tr!("{n} entrée|{n} entrées", n = n), f(13.0), p.muted);
         // chiffré : une icône, le détail en infobulle
@@ -1043,7 +1043,7 @@ impl App {
             entree("secours", tr!("Secours de l'historique"), &d.raccourci_secours, &self.s.raccourci_secours),
             entree("capture", tr!("Capture"), &d.raccourci_capture, &self.s.raccourci_capture),
         ];
-        if let Some(i) = editeur(ui, p, id_raccourcis(), "Mémoire", &mut liste) {
+        if let Some(i) = editeur(ui, p, id_raccourcis(), "Clip", &mut liste) {
             let v = liste[i].raccourci.map(|r| r.texte()).unwrap_or_default();
             match i {
                 0 => self.s.raccourci_historique = v,

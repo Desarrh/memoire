@@ -259,7 +259,7 @@ unsafe fn run_overlay(frame: &Frame, mode: Mode) -> Option<Rect> {
         lw: 160, lh: 24,
     }));
 
-    let title = wide(socle::tr!("Mémoire — capture"));
+    let title = wide(socle::tr!("Clip — capture"));
     let hwnd = CreateWindowExW(
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW, class.as_ptr(), title.as_ptr(), WS_POPUP,
         frame.x, frame.y, cw, ch, null_mut(), null_mut(), hinst, null(),

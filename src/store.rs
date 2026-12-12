@@ -405,6 +405,41 @@ pub mod tests {
         assert_eq!(s.entries.len(), 2);
     }
 
+    /// Renommage Mémoire → Clip : profil factice aux anciens noms, migré comme au premier
+    /// démarrage ; le journal chiffré (clé DPAPI) se relit tel quel dans le nouveau dossier.
+    #[test]
+    fn migration_vers_clip() {
+        let racine = tmp("renommage");
+        let (roaming, local) = (racine.join("Roaming"), racine.join("Local"));
+        let ancien = local.join("Memoire");
+        {
+            let mut s = Store::open(&ancien).unwrap();
+            s.add(txt("un"));
+            s.add(txt("deux"));
+            let id = s.new_id();
+            let mut img = txt("");
+            img.id = id;
+            img.kind = Kind::Image;
+            img.hash = 9;
+            let px = vec![120u8; 4 * 2 * 2];
+            img.size = ImageReader::new(&ancien).unwrap().save(id, &px, 2, 2).unwrap();
+            s.add(img);
+        }
+        std::fs::create_dir_all(roaming.join("Memoire")).unwrap();
+        std::fs::write(roaming.join("Memoire").join("settings.json"), "{\"langue\":\"fr\"}").unwrap();
+        let avant = std::fs::read(ancien.join("journal.bin")).unwrap();
+        assert_eq!(socle::paths::migrer_dans(&[roaming.clone(), local.clone()], "Memoire", "Clip"), socle::paths::Migration::Faite);
+        let s = Store::open(&local.join("Clip")).unwrap();
+        assert_eq!(s.entries.len(), 3);
+        assert_eq!(std::fs::read(local.join("Clip").join("journal.bin")).unwrap(), avant);
+        let img = s.entries.iter().find(|e| matches!(e.kind, Kind::Image)).unwrap().id;
+        assert_eq!(s.load_image(img).unwrap(), (vec![120u8; 16], 2, 2));
+        assert!(roaming.join("Clip").join("settings.json").is_file());
+        assert!(local.join("Memoire.migre").join("journal.bin").is_file() && !ancien.exists());
+        assert!(roaming.join("Memoire.migre").is_dir());
+        let _ = std::fs::remove_dir_all(&racine);
+    }
+
     /// Coupure pendant une écriture : les entrées ajoutées ensuite doivent survivre.
     #[test]
     fn journal_tronque() {

@@ -109,9 +109,26 @@ struct Editor {
     tex: egui::TextureHandle,
 }
 
-/// Nom des réglages (`%APPDATA%\<nom>`) : jamais ceux de l'utilisateur en mode test.
+/// Nom de l'appli pour cette session (réglages `%APPDATA%\<nom>`, données `%LOCALAPPDATA%\<nom>`,
+/// crash, instance unique) : « Clip », ou « Memoire » tant que l'ancienne instance tourne ou que la
+/// copie a échoué. Jamais les dossiers de l'utilisateur en mode test (sauf essai de migration
+/// `SOCLE_RENOMMAGE=1`, avec `APPDATA`/`LOCALAPPDATA` de bac à sable).
+pub static NOM: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+
 pub fn nom_reglages() -> &'static str {
-    if socle::testmode::enabled() { "MemoireTest" } else { "Memoire" }
+    NOM.get_or_init(|| resoudre_nom(false))
+}
+
+/// `cli` : commandes sans fenêtre (Bilan, Lanceur) : pas d'attente, l'ancien nom tant qu'une
+/// instance « Memoire » tourne (elle tient le journal ouvert).
+pub fn resoudre_nom(cli: bool) -> &'static str {
+    if socle::testmode::enabled() && std::env::var_os("SOCLE_RENOMMAGE").is_none() {
+        return "ClipTest";
+    }
+    if cli && socle::instance::tourne("Memoire") {
+        return "Memoire";
+    }
+    socle::instance::renommage("Memoire", "Clip")
 }
 
 const PRIVATE: [&str; 8] = ["inprivate", "navigation privée", "private browsing", "incognito", "(private)", "fenêtre privée", "mode privé", "private window"];
@@ -212,10 +229,10 @@ impl App {
         }
         // le thème (sombre, clair ou comme Windows, suivi en direct) est décidé par l'habillage
         let mut hab = Habillage::new(ctx, theme::identite::MEMOIRE, s.apparence.clone(), theme::system_dark(ctx));
+        hab.set_dossier_cache(nom_reglages());
         if socle::testmode::enabled() {
-            hab.set_dossier_cache("MemoireTest");
             // thèmes partagés et niveau du Centre : jamais ceux de l'utilisateur (règle n° 0)
-            let t = std::env::temp_dir().join("MemoireTest");
+            let t = std::env::temp_dir().join("ClipTest");
             hab.set_dossier_socle(t.join("Socle"));
             hab.set_fichier_centre(std::env::var_os("MEMOIRE_CENTRE").map_or_else(|| t.join("niveau-ecran.txt"), Into::into));
         }
@@ -732,15 +749,15 @@ impl App {
             Command::new("jour_apres", tr!("Jour suivant")).group(tr!("Jours")).keys("Alt+→").icon(Icon::ChevronRight),
             Command::new("aujourdhui", tr!("Revenir à aujourd'hui")).group(tr!("Jours")).icon(Icon::Clock),
             Command::new("premier_plan", if self.on_top { tr!("Ne plus garder au premier plan") } else { tr!("Garder la fenêtre au premier plan") }).group(tr!("Fenêtre")).keys("Ctrl+T").icon(Icon::Pin),
-            Command::new("fermer_copie", if self.s.fermer_apres_copie { tr!("Garder la fenêtre ouverte après une copie") } else { tr!("Fermer la fenêtre après une copie") }).group(tr!("Mémoire")).icon(Icon::Settings),
-            Command::new("fermer_focus", if self.s.fermer_perte_focus { tr!("Ne plus fermer en perdant le focus") } else { tr!("Fermer en perdant le focus") }).group(tr!("Mémoire")).icon(Icon::Settings),
-            Command::new("reglages_fenetre", tr!("Réglages")).group(tr!("Mémoire")).icon(Icon::Settings),
+            Command::new("fermer_copie", if self.s.fermer_apres_copie { tr!("Garder la fenêtre ouverte après une copie") } else { tr!("Fermer la fenêtre après une copie") }).group("Clip").icon(Icon::Settings),
+            Command::new("fermer_focus", if self.s.fermer_perte_focus { tr!("Ne plus fermer en perdant le focus") } else { tr!("Fermer en perdant le focus") }).group("Clip").icon(Icon::Settings),
+            Command::new("reglages_fenetre", tr!("Réglages")).group("Clip").icon(Icon::Settings),
             Command::new("capture", tr!("Nouvelle capture")).group(tr!("Capture")).keys(self.s.raccourci_capture.clone()).icon(Icon::Camera),
-            Command::new("pause", if self.paused { tr!("Reprendre l'enregistrement") } else { tr!("Mettre l'enregistrement en pause") }).group(tr!("Mémoire")).icon(Icon::Pause),
-            Command::new("theme", tr!("Basculer clair / sombre")).group(tr!("Mémoire")).icon(if self.pal.dark { Icon::Sun } else { Icon::Moon }),
-            Command::new("reglages", tr!("Ouvrir le fichier de réglages")).group(tr!("Mémoire")).icon(Icon::Settings),
-            Command::new("demarrage", if self.s.demarrage_windows { tr!("Ne plus démarrer avec Windows") } else { tr!("Démarrer avec Windows") }).group(tr!("Mémoire")).icon(Icon::Power),
-            Command::new("quitter", tr!("Quitter Mémoire")).group(tr!("Mémoire")).icon(Icon::Close),
+            Command::new("pause", if self.paused { tr!("Reprendre l'enregistrement") } else { tr!("Mettre l'enregistrement en pause") }).group("Clip").icon(Icon::Pause),
+            Command::new("theme", tr!("Basculer clair / sombre")).group("Clip").icon(if self.pal.dark { Icon::Sun } else { Icon::Moon }),
+            Command::new("reglages", tr!("Ouvrir le fichier de réglages")).group("Clip").icon(Icon::Settings),
+            Command::new("demarrage", if self.s.demarrage_windows { tr!("Ne plus démarrer avec Windows") } else { tr!("Démarrer avec Windows") }).group("Clip").icon(Icon::Power),
+            Command::new("quitter", tr!("Quitter Clip")).group("Clip").icon(Icon::Close),
         ];
         for t in transform::Transform::ALL {
             v.push(Command::new(format!("tf:{t:?}"), tr!("Copier en : {t}", t = t.label())).group(tr!("Coller transformé")).icon(Icon::Convert).enabled(text));
@@ -1267,7 +1284,7 @@ mod demo {
     #[ignore]
     fn journal_de_demo() {
         let Some(dir) = std::env::var_os("MEMOIRE_DEMO_DIR").map(PathBuf::from) else { return };
-        assert!(!dir.starts_with(socle::paths::cache_dir("Memoire")), "jamais le vrai journal");
+        assert!(!dir.starts_with(socle::paths::cache_dir("Memoire")) && !dir.starts_with(socle::paths::cache_dir("Clip")), "jamais le vrai journal");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let mut st = Store::open(&dir).unwrap();

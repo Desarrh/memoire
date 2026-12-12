@@ -1,12 +1,12 @@
-# Anglais de Mémoire. « français = English », anglais américain, termes de Windows.
+# Anglais de Clip. « français = English », anglais américain, termes de Windows.
 @nom = English
 
 # --- Zone de notification et raccourcis ---
-Mémoire — presse-papiers et captures = Mémoire — clipboard history and screenshots
+Clip — presse-papiers et captures = Clip — clipboard history and screenshots
 Historique = History
 Capture = Screenshot
 Mettre en pause / reprendre = Pause / resume
-Quitter Mémoire = Quit Mémoire
+Quitter Clip = Quit Clip
 {a} est déjà pris par une autre app : historique sur {b} = Another app is using {a}, so history opens with {b}
 Raccourcis {a} et {b} indisponibles (réglages) = {a} and {b} are both taken. Pick another shortcut in Settings.
 Raccourcis = Shortcuts
@@ -50,7 +50,6 @@ Copier en… = Copy as…
 # --- Palette de commandes ---
 Entrée = Enter
 Fenêtre = Window
-Mémoire = Mémoire
 Coller transformé = Paste as
 Copier l'entrée = Copy item
 Épingler / désépingler = Pin / unpin
@@ -97,7 +96,7 @@ Enregistrement repris = Recording resumed
 Glisser impossible : {e} = Couldn't drag: {e}
 
 # --- Capture ---
-Mémoire — capture = Mémoire — screenshot
+Clip — capture = Clip — screenshot
 Flèche (A) = Arrow (A)
 Cadre (R) = Box (R)
 Flou (B) = Blur (B)

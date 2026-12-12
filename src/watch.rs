@@ -146,7 +146,7 @@ fn tray(hwnd: HWND, op: NOTIFY_ICON_MESSAGE) {
         if nid.hIcon.is_null() {
             nid.hIcon = LoadIconW(std::ptr::null_mut(), IDI_APPLICATION);
         }
-        let tip = wide(tr!("Mémoire — presse-papiers et captures"));
+        let tip = wide(tr!("Clip — presse-papiers et captures"));
         nid.szTip[..tip.len().min(127)].copy_from_slice(&tip[..tip.len().min(127)]);
         Shell_NotifyIconW(op, &nid);
     }
@@ -160,7 +160,7 @@ fn menu(hwnd: HWND) {
         AppendMenuW(m, MF_STRING, 2, wide(&format!("{}\t{}", tr!("Capture"), socle::i18n::keys(&cap))).as_ptr());
         AppendMenuW(m, MF_STRING, 3, wide(tr!("Mettre en pause / reprendre")).as_ptr());
         AppendMenuW(m, MF_SEPARATOR, 0, std::ptr::null());
-        AppendMenuW(m, MF_STRING, 4, wide(tr!("Quitter Mémoire")).as_ptr());
+        AppendMenuW(m, MF_STRING, 4, wide(tr!("Quitter Clip")).as_ptr());
         let mut pt = POINT { x: 0, y: 0 };
         GetCursorPos(&mut pt);
         SetForegroundWindow(hwnd); // nécessaire pour que le menu se ferme au clic à côté
@@ -254,7 +254,7 @@ pub fn start(cfg: Config, sink: Sink) {
             let wc = WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: inst, lpszClassName: class.as_ptr(), ..std::mem::zeroed() };
             RegisterClassW(&wc);
             // fenêtre de premier niveau jamais affichée (une fenêtre « message-only » ne reçoit pas TaskbarCreated)
-            let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, class.as_ptr(), wide("Mémoire").as_ptr(), WS_POPUP, 0, 0, 0, 0, std::ptr::null_mut(), std::ptr::null_mut(), inst, std::ptr::null());
+            let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, class.as_ptr(), wide("Clip").as_ptr(), WS_POPUP, 0, 0, 0, 0, std::ptr::null_mut(), std::ptr::null_mut(), inst, std::ptr::null());
             if hwnd.is_null() {
                 send(Event::Warn(tr!("veille du presse-papiers impossible").into()));
                 return;
