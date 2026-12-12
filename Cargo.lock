@@ -1251,7 +1251,7 @@ dependencies = [
 
 [[package]]
 name = "memoire"
-version = "0.5.4"
+version = "0.6.0"
 dependencies = [
  "bytemuck",
  "chacha20poly1305",
@@ -2175,7 +2175,7 @@ dependencies = [
 
 [[package]]
 name = "socle"
-version = "0.2.6"
+version = "0.3.0"
 dependencies = [
  "egui",
  "image",

@@ -36,6 +36,9 @@ Mise en page « Fil » (maquette A, `C:\Dev\maquettes\memoire\`), **mêmes mesur
 - curseur de texte fixe (un curseur qui clignote redessinerait deux fois par seconde).
 Icônes `socle::icons`, annotations en rouge `#E53B3B`, cadre de sélection `#6FA8FF`.
 
+- **Personnalisation** (0.6.0, socle 0.3.0) : Réglages sur deux colonnes qui défilent (fond | texte, densité, coins, nuit, thèmes, fenêtre, raccourcis). Marges et écart des cartes × `hab.densite()` ; hauteur des cartes × taille du texte (images : +40 à 130 %) + 20 × (densité − 1), en-tête et corps décalés pareil ; rayon des cartes, de la recherche et du verre = `hab.arrondi()` (14 par défaut, comme avant). Mesuré le 12/12 (machine chargée, 3 essais alternés, médiane) : 1re image 228 → 124 ms (bruit), CPU au repos 0 → 0, RAM 22,4 → 22,4 Mo, exe 10,28 → 10,67 Mo.
+- **Raccourcis** (0.6.0) : historique, secours, capture dans l'éditeur commun du socle ; toujours `RegisterHotKey` (thread de veille), repris aussitôt (`watch::reconfigurer`) et suspendus pendant la saisie (`watch::suspendre`). Un ancien réglage que l'éditeur ne lit pas (Win+…, Impr) reste actif et s'affiche « — ».
+
 ## 5. Conventions
 - Données : `%LOCALAPPDATA%\Memoire\` (`cle.bin`, `journal.bin`, `img\*.bin`, `stats.json`, `glisser\` : PNG temporaires des glisser-déposer, vidé à chaque démarrage). `MEMOIRE_DIR` les remplace (tests).
 - Réglages : `%APPDATA%\Memoire\settings.json`. Ils couvrent les raccourcis, `laisser_raccourci` (les exe pour lesquels Alt+V est laissé à l'app), `apps_exclues`, la rétention (183 jours pour le texte, 92 pour les images, 2048 Mo), `demarrage_windows`, `effacer_secrets_30s`, `ocr`, `fermer_apres_copie` (faux : la fenêtre reste ouverte après une copie) et `langue` (`fr`, `en`, ou vide = langue de Windows ; aussi dans Ctrl+K).

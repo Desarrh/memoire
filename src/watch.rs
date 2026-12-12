@@ -46,6 +46,10 @@ const WM_TRAY: u32 = WM_APP + 1;
 pub const WM_CLEAR_LATER: u32 = WM_APP + 2;
 /// la langue a changé : réécrire l'infobulle de l'icône
 pub const WM_LANG: u32 = WM_APP + 3;
+/// wParam = 1 : raccourcis suspendus (saisie d'un raccourci dans les réglages) ; 0 : repris
+/// selon la config
+const WM_RACCOURCIS: u32 = WM_APP + 4;
+static SUSPENDU: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const HK_HISTORY: i32 = 1;
 const HK_CAPTURE: i32 = 2;
 const TIMER_CLEAR: usize = 7;
@@ -90,6 +94,9 @@ fn register(hwnd: HWND, id: i32, s: &str) -> bool {
 
 /// (Ré)enregistre les raccourcis selon la config et l'app au premier plan.
 fn apply_hotkeys(hwnd: HWND, warn: bool) {
+    if SUSPENDU.load(Ordering::Relaxed) {
+        return;
+    }
     let Ok(c) = CONFIG.lock() else { return };
     let Some(c) = c.as_ref() else { return };
     let fg = clip::exe_of_window(unsafe { GetForegroundWindow() });
@@ -209,6 +216,16 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             tray(hwnd, NIM_MODIFY);
             0
         }
+        WM_RACCOURCIS => {
+            SUSPENDU.store(wp == 1, Ordering::Relaxed);
+            unsafe {
+                UnregisterHotKey(hwnd, HK_HISTORY);
+                UnregisterHotKey(hwnd, HK_CAPTURE);
+            }
+            HISTORY_ON.store(0, Ordering::Relaxed);
+            apply_hotkeys(hwnd, true);
+            0
+        }
         _ => {
             // l'Explorateur a redémarré : remettre l'icône
             if msg != 0 && msg as isize == TASKBAR.load(Ordering::Relaxed) {
@@ -255,6 +272,21 @@ pub fn start(cfg: Config, sink: Sink) {
             tray(hwnd, NIM_DELETE);
         })
         .ok();
+}
+
+/// Nouveaux raccourcis (réglages) : repris tout de suite.
+pub fn reconfigurer(history: String, fallback: String, capture: String) {
+    if let Ok(mut c) = CONFIG.lock()
+        && let Some(c) = c.as_mut()
+    {
+        (c.history, c.fallback, c.capture) = (history, fallback, capture);
+    }
+    post(WM_RACCOURCIS, SUSPENDU.load(Ordering::Relaxed) as usize);
+}
+
+/// Suspend les raccourcis globaux (pendant la saisie d'un raccourci) ou les reprend.
+pub fn suspendre(oui: bool) {
+    post(WM_RACCOURCIS, oui as usize);
 }
 
 pub fn post(msg: u32, wp: usize) {

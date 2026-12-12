@@ -8,7 +8,9 @@ Capture = Screenshot
 Mettre en pause / reprendre = Pause / resume
 Quitter Mémoire = Quit Mémoire
 {a} est déjà pris par une autre app : historique sur {b} = Another app is using {a}, so history opens with {b}
-Raccourcis {a} et {b} indisponibles (réglages) = {a} and {b} are both taken. Pick another shortcut in the settings file.
+Raccourcis {a} et {b} indisponibles (réglages) = {a} and {b} are both taken. Pick another shortcut in Settings.
+Raccourcis = Shortcuts
+Secours de l'historique = History fallback
 {a} est déjà pris : capture par l'icône de la zone de notification = {a} is taken. Take screenshots from the notification area icon.
 veille du presse-papiers impossible = Couldn't start watching the clipboard
 

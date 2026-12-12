@@ -157,6 +157,8 @@ pub struct App {
     detail: bool,
     /// fenêtre « Apparence » ouverte
     apparence: bool,
+    /// raccourcis globaux suspendus : un raccourci est en cours de saisie dans les réglages
+    suspendu: bool,
     /// scène de test (`MEMOIRE_SCENE`, mode test seulement) déjà appliquée
     scene: bool,
     pub s: Settings,
@@ -212,6 +214,10 @@ impl App {
         let mut hab = Habillage::new(ctx, theme::identite::MEMOIRE, s.apparence.clone(), theme::system_dark(ctx));
         if socle::testmode::enabled() {
             hab.set_dossier_cache("MemoireTest");
+            // thèmes partagés et niveau du Centre : jamais ceux de l'utilisateur (règle n° 0)
+            let t = std::env::temp_dir().join("MemoireTest");
+            hab.set_dossier_socle(t.join("Socle"));
+            hab.set_fichier_centre(std::env::var_os("MEMOIRE_CENTRE").map_or_else(|| t.join("niveau-ecran.txt"), Into::into));
         }
         let pal = *hab.palette();
         let mut toasts = socle::ui::Toasts::default();
@@ -243,6 +249,7 @@ impl App {
             comptes: [0; 6],
             detail: false,
             apparence: false,
+            suspendu: false,
             scene: false,
             s,
             saver: socle::settings::Saver::debounced(std::time::Duration::from_millis(300), std::time::Duration::from_secs(2)),

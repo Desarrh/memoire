@@ -16,12 +16,15 @@ use socle::tr;
 const MARGE: f32 = 40.0;
 /// Écart entre deux cartes.
 const ECART: f32 = 14.0;
-/// Rayon des cartes et de la recherche.
-const RAYON: f32 = 14.0;
 /// Largeur minimale d'une colonne de cartes.
 const COLONNE: f32 = 240.0;
 /// Haut des cartes (sous le titre de section), depuis le haut de la fenêtre.
 const HAUT_CARTES: f32 = 230.0;
+
+/// Éditeur des raccourcis (état de la saisie en cours).
+fn id_raccourcis() -> Id {
+    Id::unique("memoire-raccourcis")
+}
 
 fn f(t: f32) -> FontId {
     FontId::proportional(t)
@@ -191,7 +194,7 @@ impl App {
                 self.hab.marquer(ui.ctx(), r, 18.0);
                 ui.painter().set(plaque, egui::epaint::RectShape::new(r, cr(18.0), self.pal.surface, Stroke::new(1.0, reflet), StrokeKind::Inside));
             }
-            let zone = Rect::from_min_max(pos2(s.left() + MARGE, haut), pos2(s.right() - MARGE, s.bottom() - 36.0));
+            let zone = Rect::from_min_max(pos2(s.left() + self.marge(), haut), pos2(s.right() - self.marge(), s.bottom() - 36.0));
             ui.scope_builder(egui::UiBuilder::new().max_rect(zone), |ui| self.cartes(ui));
             self.pied(ui, s);
         });
@@ -207,7 +210,7 @@ impl App {
     fn entete(&mut self, ui: &mut Ui, s: Rect, modal: bool) {
         let p = self.pal;
         let t = self.tons();
-        let (lx, rx) = (s.left() + MARGE, s.right() - MARGE);
+        let (lx, rx) = (s.left() + self.marge(), s.right() - self.marge());
         let titre = texte(ui, pos2(lx, s.top() + 48.0), Align2::LEFT_CENTER, "Mémoire", FontId::new(34.0, theme::display()), p.text);
         let n = self.store.as_ref().map_or(0, |s| s.entries.len());
         let c = texte(ui, pos2(titre.right() + 28.0, s.top() + 54.0), Align2::LEFT_CENTER, &tr!("{n} entrée|{n} entrées", n = n), f(13.0), p.muted);
@@ -239,7 +242,7 @@ impl App {
         // recherche (dans tout l'historique)
         let sr = Rect::from_min_size(pos2(lx, s.top() + 88.0), vec2(rx - lx, 48.0));
         let sid = Id::unique("recherche");
-        ui.painter().rect(sr, cr(RAYON), t.carte, Stroke::new(1.0, p.border), StrokeKind::Inside);
+        ui.painter().rect(sr, cr(self.hab.arrondi() as f32), t.carte, Stroke::new(1.0, p.border), StrokeKind::Inside);
         icone(ui, pos2(sr.left() + 24.0, sr.center().y), 18.0, Icon::Search, p.accent);
         let droite = if self.query.is_empty() {
             // touches : raccourci d'ouverture et palette de commandes
@@ -308,7 +311,7 @@ impl App {
     fn barre_jour(&mut self, ui: &mut Ui, s: Rect) {
         let p = self.pal;
         let t = self.tons();
-        let (lx, rx) = (s.left() + MARGE, s.right() - MARGE);
+        let (lx, rx) = (s.left() + self.marge(), s.right() - self.marge());
         let cy = s.top() + HAUT_CARTES - 20.0;
         let auj = chrono::Local::now().date_naive();
         let jour = self.jour_vu.unwrap_or(auj);
@@ -391,8 +394,9 @@ impl App {
             return;
         }
         let w = ui.available_width();
-        let n = (((w + ECART) / (COLONNE + ECART)).floor() as usize).clamp(1, 6);
-        let cw = (w - ECART * (n as f32 - 1.0)) / n as f32;
+        let ecart = (ECART * self.hab.densite()).round();
+        let n = (((w + ecart) / (COLONNE + ecart)).floor() as usize).clamp(1, 6);
+        let cw = (w - ecart * (n as f32 - 1.0)) / n as f32;
         let groupe = !self.query.trim().is_empty() || self.filter == 5;
         let auj = chrono::Local::now().date_naive();
         // placement : (rect relatif, index du résultat), et titres de section
@@ -404,10 +408,10 @@ impl App {
                 titres.push((y, d));
                 y += 26.0;
             }
-            let hauts: Vec<f32> = self.infos[a..b].iter().map(|i| i.1).collect();
-            let (pos, total) = cartes::colonnes(&hauts, n, ECART);
+            let hauts: Vec<f32> = self.infos[a..b].iter().map(|i| self.haut_carte(i.0, i.1)).collect();
+            let (pos, total) = cartes::colonnes(&hauts, n, ecart);
             for (k, (c, cy)) in pos.into_iter().enumerate() {
-                places[a + k] = Rect::from_min_size(pos2(c as f32 * (cw + ECART), y + cy), vec2(cw, hauts[k]));
+                places[a + k] = Rect::from_min_size(pos2(c as f32 * (cw + ecart), y + cy), vec2(cw, hauts[k]));
             }
             y += total + 24.0;
         }
@@ -445,7 +449,7 @@ impl App {
                 let sel = i == self.sel || self.multi.contains(&id);
                 self.rows.push(r);
                 if self.hab.avec_image() {
-                    self.hab.marquer(ui.ctx(), r.intersect(vis), RAYON);
+                    self.hab.marquer(ui.ctx(), r.intersect(vis), self.hab.arrondi() as f32);
                 }
                 self.carte(ui, i, r, sel, hov);
                 // agrandir : petit bouton au survol (ou sur la carte choisie)
@@ -509,6 +513,18 @@ impl App {
         }
     }
 
+    /// Marge gauche et droite, à la densité choisie.
+    fn marge(&self) -> f32 {
+        (MARGE * self.hab.densite()).round()
+    }
+
+    /// Hauteur d'une carte à la taille du texte et à la densité choisies (`h` : à 100 %).
+    fn haut_carte(&self, g: Genre, h: f32) -> f32 {
+        let (k, dd) = (self.hab.apparence.taille_texte, self.hab.densite() - 1.0);
+        let h = if g == Genre::Image { h + 40.0 * (k - 1.0) } else { h * k };
+        (h + 20.0 * dd).round()
+    }
+
     /// Une carte : en-tête (genre, heure, numéro Alt+n), puis le contenu selon le genre.
     fn carte(&mut self, ui: &Ui, i: usize, r: Rect, sel: bool, hov: f32) {
         let p = self.pal;
@@ -517,17 +533,20 @@ impl App {
         let (g, _, d, pos) = self.infos[i];
         let Some(st) = self.store.as_ref() else { return };
         let Some(e) = st.entries.get(pos) else { return };
+        // taille du texte et densité : en-tête et corps décalés comme la hauteur de la carte
+        let (k, dd) = (self.hab.apparence.taille_texte, self.hab.densite() - 1.0);
+        let rayon = self.hab.arrondi() as f32;
         if !image {
-            ombre(ui, r, RAYON, 16, 6, Color32::BLACK.gamma_multiply(if p.dark { 0.3 + 0.2 * hov } else { 0.06 + 0.06 * hov }));
+            ombre(ui, r, rayon, 16, 6, Color32::BLACK.gamma_multiply(if p.dark { 0.3 + 0.2 * hov } else { 0.06 + 0.06 * hov }));
         }
         let bord = if sel { Stroke::new(1.5, p.accent) } else { Stroke::new(1.0, theme::blend(t.lisere, p.accent.gamma_multiply(0.6), hov)) };
-        ui.painter().rect(r, cr(RAYON), theme::blend(t.carte, t.carte_survol, hov), bord, StrokeKind::Inside);
+        ui.painter().rect(r, cr(rayon), theme::blend(t.carte, t.carte_survol, hov), bord, StrokeKind::Inside);
         // en-tête
-        let hy = r.top() + 20.0;
+        let hy = r.top() + (20.0 * k + 8.0 * dd).round();
         icone(ui, pos2(r.left() + 22.0, hy), 15.0, icone_genre(g), p.accent);
         texte(ui, pos2(r.left() + 38.0, hy), Align2::LEFT_CENTER, nom_carte(g, e), fb(12.0), t.libelle);
         if i < 9 {
-            let b = Rect::from_min_size(pos2(r.right() - 34.0, r.top() + 10.0), vec2(24.0, 18.0));
+            let b = Rect::from_center_size(pos2(r.right() - 22.0, hy), vec2(24.0, 18.0 * k));
             ui.painter().rect_filled(b, cr(5.0), t.pastille);
             texte(ui, b.center(), Align2::CENTER_CENTER, &(i + 1).to_string(), fb(11.0), p.muted);
         }
@@ -544,7 +563,7 @@ impl App {
         if e.pinned {
             icone(ui, pos2(q.left() - 12.0, hy), 13.0, Icon::Pin, p.accent);
         }
-        let body = Rect::from_min_max(pos2(r.left() + 16.0, r.top() + 38.0), pos2(r.right() - 16.0, r.bottom() - 12.0));
+        let body = Rect::from_min_max(pos2(r.left() + 16.0, r.top() + (38.0 * k + 12.0 * dd).round()), pos2(r.right() - 16.0, r.bottom() - 12.0));
         let revele = self.revealed.contains(&e.id);
         let q = self.query.trim();
         let clair = p.text;
@@ -565,16 +584,16 @@ impl App {
         match g {
             Genre::Lien => {
                 let dom = cartes::domaine(&e.text);
-                let c = pos2(body.left() + 9.0, body.top() + 12.0);
+                let c = pos2(body.left() + 9.0, body.top() + 12.0 * k);
                 ui.painter().circle_filled(c, 9.0, t.pastille);
                 let initiale = dom.trim_start_matches("www.").chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
                 texte(ui, c, Align2::CENTER_CENTER, &initiale, fb(11.0), p.accent);
                 let gd = socle::ui::trunc(ui, dom, f(12.5), p.muted, body.width() - 26.0);
                 ui.painter().galley(pos2(body.left() + 26.0, c.y - gd.size().y / 2.0), gd, p.muted);
-                paragraphe(ui, pos2(body.left(), body.top() + 28.0), &e.text, 14.0, 2);
+                paragraphe(ui, pos2(body.left(), body.top() + 28.0 * k), &e.text, 14.0, 2);
             }
             Genre::Commande => {
-                let cb = Rect::from_min_size(body.min, vec2(body.width(), 34.0));
+                let cb = Rect::from_min_size(body.min, vec2(body.width(), 34.0 * k));
                 ui.painter().rect_filled(cb, cr(8.0), t.code);
                 let s = e.text.trim();
                 let s = s.strip_prefix("$ ").unwrap_or(s);
@@ -609,17 +628,17 @@ impl App {
                         icone(ui, ir.center(), 26.0, Icon::Image, p.muted);
                     }
                 }
-                texte(ui, pos2(body.left(), ir.bottom() + 14.0), Align2::LEFT_CENTER, &format!("{} × {}", e.w, e.h), f(12.5), p.muted);
+                texte(ui, pos2(body.left(), ir.bottom() + 14.0 * k), Align2::LEFT_CENTER, &format!("{} × {}", e.w, e.h), f(12.5), p.muted);
                 if !e.text.trim().is_empty() {
-                    let pr = Rect::from_min_size(pos2(body.right() - 98.0, ir.bottom() + 5.0), vec2(98.0, 20.0));
+                    let pr = Rect::from_center_size(pos2(body.right() - 49.0 * k, ir.bottom() + 14.0 * k), vec2(98.0 * k, 20.0 * k));
                     ui.painter().rect_filled(pr, cr(10.0), t.pastille);
                     texte(ui, pr.center(), Align2::CENTER_CENTER, tr!("texte reconnu"), f(11.0), p.accent);
                 }
             }
             Genre::Secret if !revele => {
-                texte(ui, pos2(body.left(), body.top() + 12.0), Align2::LEFT_CENTER, "••••••••••••••••", fb(16.0), t.discret);
+                texte(ui, pos2(body.left(), body.top() + 12.0 * k), Align2::LEFT_CENTER, "••••••••••••••••", fb(16.0), t.discret);
             }
-            Genre::Secret | Genre::Texte => paragraphe(ui, body.min, &e.text, 14.0, if r.height() > 100.0 { 3 } else { 2 }),
+            Genre::Secret | Genre::Texte => paragraphe(ui, body.min, &e.text, 14.0, if body.height() > 60.0 * k { 3 } else { 2 }),
             Genre::Fichier => {
                 let mut l = e.text.lines();
                 let premier = l.next().unwrap_or("");
@@ -628,19 +647,19 @@ impl App {
                 let nom = chemin.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| premier.to_string());
                 let dossier = chemin.parent().map(|d| d.display().to_string()).unwrap_or_default();
                 let ic = icone_fichier(&nom);
-                icone(ui, pos2(body.left() + 12.0, body.top() + 16.0), 22.0, ic, if ic == Icon::Pdf { t.pdf } else { p.accent });
+                icone(ui, pos2(body.left() + 12.0, body.top() + 16.0 * k), 22.0, ic, if ic == Icon::Pdf { t.pdf } else { p.accent });
                 let gn = if q.is_empty() { socle::ui::trunc(ui, &nom, fb(13.5), clair, body.width() - 32.0) } else { socle::ui::highlighted(ui, &nom, q, fb(13.5), clair, p.accent, body.width() - 32.0) };
-                ui.painter().galley(pos2(body.left() + 32.0, body.top() + 8.0 - gn.size().y / 2.0), gn, clair);
+                ui.painter().galley(pos2(body.left() + 32.0, body.top() + 8.0 * k - gn.size().y / 2.0), gn, clair);
                 let sous = if autres > 0 { format!("{dossier}  ·  {}", tr!("+{n} autre|+{n} autres", n = autres)) } else { dossier };
                 let gd = socle::ui::trunc(ui, &sous, f(12.0), t.discret, body.width() - 32.0);
-                ui.painter().galley(pos2(body.left() + 32.0, body.top() + 27.0 - gd.size().y / 2.0), gd, t.discret);
+                ui.painter().galley(pos2(body.left() + 32.0, body.top() + 27.0 * k - gd.size().y / 2.0), gd, t.discret);
             }
             Genre::Json => {
                 for (j, l) in cartes::json_lignes(&e.text, 4).iter().enumerate() {
                     let accolade = matches!(l.trim(), "{" | "}" | "[" | "]" | "}," | "],");
                     let c = if accolade { p.muted } else { t.json };
                     let gal = socle::ui::trunc(ui, l, mono(12.5), c, body.width());
-                    ui.painter().galley(pos2(body.left(), body.top() + 8.0 + j as f32 * 18.0 - gal.size().y / 2.0), gal, c);
+                    ui.painter().galley(pos2(body.left(), body.top() + (8.0 + j as f32 * 18.0) * k - gal.size().y / 2.0), gal, c);
                 }
             }
         }
@@ -650,7 +669,7 @@ impl App {
     fn pied(&mut self, ui: &mut Ui, s: Rect) {
         let p = self.pal;
         let y = s.bottom() - 18.0;
-        let (lx, rx) = (s.left() + MARGE, s.right() - MARGE);
+        let (lx, rx) = (s.left() + self.marge(), s.right() - self.marge());
         let image = self.hab.avec_image();
         // actif : un point vert (détail en infobulle) ; en pause : écrit, en rouge
         let er = if self.paused {
@@ -959,7 +978,9 @@ impl App {
     /// un dépôt pourrait venir d'une carte glissée depuis Mémoire elle-même, dont l'image est privée).
     fn draw_apparence(&mut self, ctx: &egui::Context) {
         let op = self.opaque;
-        let m = socle::ui::modal(ctx, "apparence", &op, 660.0, 40.0, |ui| {
+        // deux colonnes qui défilent : fond à gauche ; texte, nuit, thèmes, fenêtre, raccourcis à droite
+        let haut = (ctx.content_rect().height() - 140.0).max(200.0);
+        let m = socle::ui::modal(ctx, "apparence", &op, 1000.0, 40.0, |ui| {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.add_space(8.0);
@@ -967,23 +988,70 @@ impl App {
             });
             ui.add_space(10.0);
             egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 0)).show(ui, |ui| {
-                self.hab.reglages(ui); // thème (sombre, clair, comme Windows) en premier
-                ui.add_space(14.0);
-                ui.label(egui::RichText::new(tr!("Fenêtre")).size(theme::taille::TITRE).strong());
-                ui.add_space(4.0);
-                let mut focus = self.s.fermer_perte_focus;
-                if ui.checkbox(&mut focus, tr!("Fermer en perdant le focus")).changed() {
-                    self.run_command("fermer_focus");
-                }
-                let mut copie = self.s.fermer_apres_copie;
-                if ui.checkbox(&mut copie, tr!("Fermer après une copie")).changed() {
-                    self.run_command("fermer_copie");
-                }
+                ui.columns(2, |c| {
+                    egui::ScrollArea::vertical().id_salt("reg-g").max_height(haut).min_scrolled_height(haut).show(&mut c[0], |ui| {
+                        self.hab.reglages_fond(ui); // thème (sombre, clair, comme Windows) en premier
+                    });
+                    egui::ScrollArea::vertical().id_salt("reg-d").max_height(haut).min_scrolled_height(haut).show(&mut c[1], |ui| self.reglages_droite(ui, &op));
+                });
             });
         });
         if m.close {
             self.apparence = false;
             self.focus_search = true;
+            ctx.data_mut(|d| d.remove::<usize>(id_raccourcis()));
+        }
+        // pendant la saisie d'un raccourci, les raccourcis globaux sont rendus à Windows
+        let capture = self.apparence && ctx.data(|d| d.get_temp::<usize>(id_raccourcis())).is_some();
+        if capture != self.suspendu {
+            self.suspendu = capture;
+            crate::watch::suspendre(capture);
+        }
+    }
+
+    /// Colonne droite des réglages : texte et disposition, nuit, thèmes, fenêtre, raccourcis.
+    fn reglages_droite(&mut self, ui: &mut Ui, op: &Palette) {
+        self.hab.reglages_perso(ui);
+        ui.add_space(14.0);
+        ui.label(egui::RichText::new(tr!("Fenêtre")).size(theme::taille::TITRE).strong());
+        ui.add_space(4.0);
+        let mut focus = self.s.fermer_perte_focus;
+        if ui.checkbox(&mut focus, tr!("Fermer en perdant le focus")).changed() {
+            self.run_command("fermer_focus");
+        }
+        let mut copie = self.s.fermer_apres_copie;
+        if ui.checkbox(&mut copie, tr!("Fermer après une copie")).changed() {
+            self.run_command("fermer_copie");
+        }
+        ui.add_space(14.0);
+        self.raccourcis(ui, op);
+        // captures : bas de la colonne
+        if socle::testmode::enabled() && std::env::var_os("MEMOIRE_DEFILER").is_some() {
+            ui.scroll_to_cursor(Some(egui::Align::BOTTOM));
+        }
+    }
+
+    /// Raccourcis globaux : historique, secours (si l'historique est pris), capture.
+    fn raccourcis(&mut self, ui: &mut Ui, p: &Palette) {
+        use socle::ui::raccourcis::{Entree, Raccourci, editeur};
+        ui.label(egui::RichText::new(tr!("Raccourcis")).size(theme::taille::TITRE).strong());
+        ui.add_space(4.0);
+        let d = super::Settings::default();
+        let entree = |id: &str, nom: &str, defaut: &str, v: &str| Entree { raccourci: Raccourci::lire(v), ..Entree::new(id, nom, Raccourci::lire(defaut)) };
+        let mut liste = vec![
+            entree("historique", tr!("Historique"), &d.raccourci_historique, &self.s.raccourci_historique),
+            entree("secours", tr!("Secours de l'historique"), &d.raccourci_secours, &self.s.raccourci_secours),
+            entree("capture", tr!("Capture"), &d.raccourci_capture, &self.s.raccourci_capture),
+        ];
+        if let Some(i) = editeur(ui, p, id_raccourcis(), "Mémoire", &mut liste) {
+            let v = liste[i].raccourci.map(|r| r.texte()).unwrap_or_default();
+            match i {
+                0 => self.s.raccourci_historique = v,
+                1 => self.s.raccourci_secours = v,
+                _ => self.s.raccourci_capture = v,
+            }
+            self.saver.touch();
+            crate::watch::reconfigurer(self.s.raccourci_historique.clone(), self.s.raccourci_secours.clone(), self.s.raccourci_capture.clone());
         }
     }
 }
