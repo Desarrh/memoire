@@ -1324,26 +1324,26 @@ mod demo {
         };
         // du plus ancien au plus récent (l'historique met le dernier ajout en tête)
         for (j, l) in [(6, "Groceries: bread, coffee, tomatoes"), (5, "https://www.rust-lang.org/learn"), (4, "cargo build --release")] {
-            ajoute(&mut st, j * 1440 + 300, l, false, false, None, "notepad.exe");
+            ajoute(&mut st, j * 1440 + 300, l, false, false, None, "notes.exe");
         }
         for (k, l) in ["https://github.com/emilk/egui/releases", "npm run build", "Dentist appointment Tuesday 4:30 PM", "{\"city\": \"Austin\", \"zip\": 73301}", "C:\\Projects\\demo\\budget-2027.xlsx"].iter().enumerate() {
-            ajoute(&mut st, 2 * 1440 + 200 - k as i64 * 30, l, false, false, None, "firefox.exe");
+            ajoute(&mut st, 2 * 1440 + 200 - k as i64 * 30, l, false, false, None, "browser.exe");
         }
         ajoute(&mut st, 1440 + 400, "", false, false, Some((mur("", "b"), "")), "Capture");
         for (k, l) in ["Thanks for the feedback, I'll look at it tomorrow morning.", "https://doc.rust-lang.org/std/collections/struct.HashMap.html", "git checkout -b theme-colors", "C:\\Projects\\demo\\meeting-notes.docx", "Case number: 2027-0412-B"].iter().enumerate() {
-            ajoute(&mut st, 1440 + 300 - k as i64 * 40, l, false, false, None, "code.exe");
+            ajoute(&mut st, 1440 + 300 - k as i64 * 40, l, false, false, None, "editor.exe");
         }
-        ajoute(&mut st, 200, "12 Elm Street, Springfield (fictional address)", false, false, None, "outlook.exe");
-        ajoute(&mut st, 130, "cargo test --release --features full", false, false, None, "WindowsTerminal.exe");
-        ajoute(&mut st, 120, "https://files.community", false, false, None, "firefox.exe");
-        ajoute(&mut st, 70, "", false, false, Some((mur("", "c"), "")), "firefox.exe");
-        ajoute(&mut st, 60, "C:\\Projects\\demo\\Q3 report.docx\nC:\\Projects\\demo\\appendix.pdf", false, false, None, "explorer.exe");
-        ajoute(&mut st, 31, "{\"id\": 42, \"status\": \"ok\", \"retries\": 3}", false, false, None, "code.exe");
-        ajoute(&mut st, 20, "ghp_Example0Fake1Token2ForDemo3Only", false, true, None, "WindowsTerminal.exe");
-        ajoute(&mut st, 15, "Team meeting Thursday at 2 PM: bring the mockups, the list of choices and the startup measurements.", true, false, None, "teams.exe");
+        ajoute(&mut st, 200, "12 Elm Street, Springfield (fictional address)", false, false, None, "mail.exe");
+        ajoute(&mut st, 130, "cargo test --release --features full", false, false, None, "terminal.exe");
+        ajoute(&mut st, 120, "https://files.community", false, false, None, "browser.exe");
+        ajoute(&mut st, 70, "", false, false, Some((mur("", "c"), "")), "browser.exe");
+        ajoute(&mut st, 60, "C:\\Projects\\demo\\Q3 report.docx\nC:\\Projects\\demo\\appendix.pdf", false, false, None, "files.exe");
+        ajoute(&mut st, 31, "{\"id\": 42, \"status\": \"ok\", \"retries\": 3}", false, false, None, "editor.exe");
+        ajoute(&mut st, 20, "ghp_Example0Fake1Token2ForDemo3Only", false, true, None, "terminal.exe");
+        ajoute(&mut st, 15, "Team meeting Thursday at 2 PM: bring the mockups, the list of choices and the startup measurements.", true, false, None, "chat.exe");
         ajoute(&mut st, 12, "", false, false, Some((mur("", "a"), "Team meeting agenda: mockups, background choice, startup measurements")), "Capture");
-        ajoute(&mut st, 5, "git push origin theme-colors", false, false, None, "WindowsTerminal.exe");
-        ajoute(&mut st, 2, "https://doc.rust-lang.org/book/ch16-00-concurrency.html", false, false, None, "firefox.exe");
+        ajoute(&mut st, 5, "git push origin theme-colors", false, false, None, "terminal.exe");
+        ajoute(&mut st, 2, "https://doc.rust-lang.org/book/ch16-00-concurrency.html", false, false, None, "browser.exe");
         assert!(st.entries.len() > 20);
     }
 }
