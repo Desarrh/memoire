@@ -874,15 +874,19 @@ impl App {
         self.hab.debut(ctx);
         self.couleurs(ctx);
         if !self.scene && socle::testmode::enabled() {
-            // captures de test : « detail », « apparence », « palette », « q=<recherche> », « jour-1 »
+            // captures de test : « detail », « apparence », « palette », « q=<recherche> », « d=<recherche> » (aperçu), « jour-1 »
             self.scene = true;
             match std::env::var("MEMOIRE_SCENE").unwrap_or_default().as_str() {
                 "detail" => self.detail = true,
                 "apparence" => self.apparence = true,
-                "palette" => self.palette.open_with("verre"),
+                "palette" => self.palette.open_with("pin"),
                 "jour-1" => {
                     self.refresh();
                     self.changer_jour(true)
+                }
+                q if q.starts_with("d=") => {
+                    self.query = q[2..].to_string();
+                    self.detail = true;
                 }
                 q if q.starts_with("q=") => self.query = q[2..].to_string(),
                 _ => {}
@@ -1254,7 +1258,7 @@ mod tests_v2 {
 
 /// Journal de démonstration pour les captures et les mesures (jamais celui de l'utilisateur) :
 /// `MEMOIRE_DEMO_DIR=<dossier> cargo test --release journal_de_demo -- --ignored`.
-/// Images : fonds fournis avec Windows ; textes fictifs.
+/// Images dessinées par le test ; textes fictifs (en anglais).
 #[cfg(test)]
 mod demo {
     use super::*;
@@ -1268,8 +1272,19 @@ mod demo {
         std::fs::create_dir_all(&dir).unwrap();
         let mut st = Store::open(&dir).unwrap();
         let rd = store::ImageReader::new(&dir).unwrap();
-        let windir = std::env::var_os("WINDIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
-        let mur = |d: &str, f: &str| windir.join(r"Web\Wallpaper").join(d).join(f);
+        // images inventées : dégradé et formes, écrites dans le dossier de démonstration
+        let mur = |_: &str, f: &str| {
+            let (c1, c2) = match f { "a" => ([40u8, 90, 160], [230u8, 180, 90]), "b" => ([30, 120, 90], [200, 230, 200]), _ => ([120, 60, 140], [240, 150, 130]) };
+            let im = image::RgbImage::from_fn(960, 600, |x, y| {
+                let k = (x + y) as f32 / 1560.0;
+                let m = |i: usize| (c1[i] as f32 * (1.0 - k) + c2[i] as f32 * k) as u8;
+                let (dx, dy) = (x as i32 - 480, y as i32 - 300);
+                if dx * dx + dy * dy < 130 * 130 || (x > 60 && x < 300 && y > 400 && y < 540) { image::Rgb([245, 245, 240]) } else { image::Rgb([m(0), m(1), m(2)]) }
+            });
+            let p = dir.join(format!("demo-{f}.png"));
+            im.save(&p).unwrap();
+            p
+        };
         let t0 = now();
         let auj = cartes::debut(chrono::Local::now().date_naive());
         // (minutes avant maintenant, texte, épinglé, secret, image, source)
@@ -1308,26 +1323,26 @@ mod demo {
             }
         };
         // du plus ancien au plus récent (l'historique met le dernier ajout en tête)
-        for (j, l) in [(6, "Liste de courses : pain, café, tomates"), (5, "https://www.rust-lang.org/learn"), (4, "cargo build --release")] {
+        for (j, l) in [(6, "Groceries: bread, coffee, tomatoes"), (5, "https://www.rust-lang.org/learn"), (4, "cargo build --release")] {
             ajoute(&mut st, j * 1440 + 300, l, false, false, None, "notepad.exe");
         }
-        for (k, l) in ["https://github.com/emilk/egui/releases", "npm run build", "Rendez-vous dentiste mardi 16 h 30", "{\"ville\": \"Lyon\", \"code\": 69000}", "C:\\Projets\\demo\\budget-2026.xlsx"].iter().enumerate() {
+        for (k, l) in ["https://github.com/emilk/egui/releases", "npm run build", "Dentist appointment Tuesday 4:30 PM", "{\"city\": \"Austin\", \"zip\": 73301}", "C:\\Projects\\demo\\budget-2027.xlsx"].iter().enumerate() {
             ajoute(&mut st, 2 * 1440 + 200 - k as i64 * 30, l, false, false, None, "firefox.exe");
         }
-        ajoute(&mut st, 1440 + 400, "", false, false, Some((mur("ThemeB", "img25.jpg"), "")), "Capture");
-        for (k, l) in ["Merci pour ton retour, je regarde ça demain matin.", "https://doc.rust-lang.org/std/collections/struct.HashMap.html", "git checkout -b habillage", "C:\\Projets\\demo\\notes-reunion.docx", "Numéro de dossier : 2026-0412-B"].iter().enumerate() {
+        ajoute(&mut st, 1440 + 400, "", false, false, Some((mur("", "b"), "")), "Capture");
+        for (k, l) in ["Thanks for the feedback, I'll look at it tomorrow morning.", "https://doc.rust-lang.org/std/collections/struct.HashMap.html", "git checkout -b theme-colors", "C:\\Projects\\demo\\meeting-notes.docx", "Case number: 2027-0412-B"].iter().enumerate() {
             ajoute(&mut st, 1440 + 300 - k as i64 * 40, l, false, false, None, "code.exe");
         }
-        ajoute(&mut st, 200, "12 rue des Lilas, 69000 Lyon (adresse fictive)", false, false, None, "outlook.exe");
+        ajoute(&mut st, 200, "12 Elm Street, Springfield (fictional address)", false, false, None, "outlook.exe");
         ajoute(&mut st, 130, "cargo test --release --features full", false, false, None, "WindowsTerminal.exe");
         ajoute(&mut st, 120, "https://files.community", false, false, None, "firefox.exe");
-        ajoute(&mut st, 70, "", false, false, Some((mur("ThemeC", "img30.jpg"), "")), "firefox.exe");
-        ajoute(&mut st, 60, "C:\\Projets\\demo\\rapport-trimestre.pdf\nC:\\Projets\\demo\\annexes.pdf", false, false, None, "explorer.exe");
-        ajoute(&mut st, 31, "{\"id\": 42, \"statut\": \"ok\", \"essais\": 3}", false, false, None, "code.exe");
-        ajoute(&mut st, 20, "ghp_Exemple0Fictif1Jeton2Pour3Demo4Seulement", false, true, None, "WindowsTerminal.exe");
-        ajoute(&mut st, 15, "Réunion jeudi 14 h avec l'équipe : apporter les maquettes, la liste des choix et les mesures de démarrage.", true, false, None, "teams.exe");
-        ajoute(&mut st, 12, "", false, false, Some((mur("ThemeA", "img20.jpg"), "Réunion d'équipe - ordre du jour : maquettes, choix du fond, mesures de démarrage")), "Capture");
-        ajoute(&mut st, 5, "git push origin habillage", false, false, None, "WindowsTerminal.exe");
+        ajoute(&mut st, 70, "", false, false, Some((mur("", "c"), "")), "firefox.exe");
+        ajoute(&mut st, 60, "C:\\Projects\\demo\\Q3 report.docx\nC:\\Projects\\demo\\appendix.pdf", false, false, None, "explorer.exe");
+        ajoute(&mut st, 31, "{\"id\": 42, \"status\": \"ok\", \"retries\": 3}", false, false, None, "code.exe");
+        ajoute(&mut st, 20, "ghp_Example0Fake1Token2ForDemo3Only", false, true, None, "WindowsTerminal.exe");
+        ajoute(&mut st, 15, "Team meeting Thursday at 2 PM: bring the mockups, the list of choices and the startup measurements.", true, false, None, "teams.exe");
+        ajoute(&mut st, 12, "", false, false, Some((mur("", "a"), "Team meeting agenda: mockups, background choice, startup measurements")), "Capture");
+        ajoute(&mut st, 5, "git push origin theme-colors", false, false, None, "WindowsTerminal.exe");
         ajoute(&mut st, 2, "https://doc.rust-lang.org/book/ch16-00-concurrency.html", false, false, None, "firefox.exe");
         assert!(st.entries.len() > 20);
     }
