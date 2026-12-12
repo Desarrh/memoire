@@ -220,7 +220,7 @@ impl App {
         icone(ui, cadenas.center(), 13.0, Icon::Shield, t.discret);
 
         // Capture (seul aplat d'accent de l'en-tête), puis Réglages
-        let lab = format!("{}  {}", tr!("Capture"), self.s.raccourci_capture);
+        let lab = format!("{}  {}", tr!("Capture"), socle::i18n::keys(&self.s.raccourci_capture));
         let g = ui.painter().layout_no_wrap(lab, fb(13.0), p.on_accent);
         let cap = Rect::from_min_size(pos2(rx - g.size().x - 62.0, s.top() + 30.0), vec2(g.size().x + 62.0, 38.0));
         let rc = ui.interact(cap, Id::unique("capture"), Sense::click());
@@ -248,7 +248,7 @@ impl App {
             // touches : raccourci d'ouverture et palette de commandes
             let debut = sr.right() - 120.0;
             let mut kx = debut;
-            for k in [self.s.raccourci_historique.replace('+', " "), "Ctrl K".to_string()] {
+            for k in [socle::i18n::keys(&self.s.raccourci_historique).replace('+', " "), "Ctrl K".to_string()] {
                 let g = ui.painter().layout_no_wrap(k, f(11.0), p.muted);
                 let r = Rect::from_min_size(pos2(kx, sr.center().y - 9.0), vec2(g.size().x + 10.0, 18.0));
                 ui.painter().rect(r, cr(5.0), t.pastille, Stroke::new(1.0, p.border), StrokeKind::Inside);
